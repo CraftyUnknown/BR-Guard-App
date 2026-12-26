@@ -1,12 +1,11 @@
 import { SERVICE_TYPES, mergeStops } from '../../shared/timetable.js';
-import { STATIONS } from '../../shared/network.js';
+import { DEPOTS, STATIONS } from '../../shared/network.js';
 import { nextCall } from '../../shared/calls.js';
 import { formatTime, parseTime } from '../../shared/time.js';
 import { h, store, toast } from './dom.js';
 import { readTimetable, warmUp } from './ocr.js';
 
 // Not on the network map, but on the driver's timetable
-const DEPOTS = ['Bowes Green TMC'];
 
 // Every station of the network map, plus any other name you confirmed, helps the reader with
 // names that are crossed out.

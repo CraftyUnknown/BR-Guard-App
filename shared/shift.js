@@ -37,14 +37,15 @@ export function followRoom(shift, before, room) {
   const switched = room.version !== before.version;
   const finished = room.terminated || (switched && (before.queue?.length ?? 0) > (room.queue?.length ?? 0));
   if (switched && !finished) return false;
-  const next = finished ? before.stops.length : room.next;
   let changed = false;
-  for (let i = next; i < before.next; i++) {
-    changed = delete shift.stops[`${train}:${i}`] || changed;
-  }
-  for (let i = before.next; i < next; i++) {
-    if (before.stops[i].pass) continue;
-    shift.stops[`${train}:${i}`] = before.stops[i].delay;
+  // By name, because stations can be added while the train is under way.
+  const left = (stops) => new Map(stops.filter((s) => !s.pass).map((s) => [`${train}:${s.name}`, s.delay]));
+  const was = left(before.stops.slice(0, before.next));
+  const now = left(finished ? before.stops : room.stops.slice(0, room.next));
+  for (const key of was.keys()) if (!now.has(key)) changed = delete shift.stops[key] || changed;
+  for (const [key, delay] of now) {
+    if (was.has(key)) continue;
+    shift.stops[key] = delay;
     changed = true;
   }
   const had = shift.trains.includes(train);

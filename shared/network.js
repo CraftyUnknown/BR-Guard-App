@@ -36,6 +36,8 @@ export const BRANCHES = [
 ];
 
 export const isStation = (point) => typeof point[0] === 'string';
+/** Places on timetables that are not on the map. */
+export const DEPOTS = ['Bowes Green TMC'];
 export const STATIONS = [...new Set(BRANCHES.flatMap(([, points]) => points.filter(isStation).map((p) => p[0])))];
 
 const ALIASES = { thornfield: 'Thornfield Mainline', stporthen: 'St Porthen Ferry Road' };

@@ -1,27 +1,40 @@
 import { bestMatch, letters, similarity, toSegments } from './text.js';
+import { findStation } from './network.js';
 import { arrivalBefore, parseTime } from './time.js';
 
+const CLOCK = /(?<!\d)(\d{1,2}):?\s?(\d\s?\d):\s?\d\s?\d/;
 const wrap = (m) => ((((m + 720) % 1440) + 1440) % 1440) - 720;
-const time = (text) => parseTime(/(?<!\d)\d{1,2}:\d{2}(?!\d)/.exec(text)?.[0]);
+// The colon is thin and sometimes lost.
+const TIME = /(?<![\d:.])(\d{1,2}):\s?(\d{2})(?!\d)|(?<![\d:.])(\d{2})(\d{2})(?![\d:.])/;
+const time = (text) => {
+  const m = TIME.exec(text);
+  return m && parseTime(`${m[1] ?? m[3]}:${m[2] ?? m[4]}`);
+};
 
 /**
  * Reads the panel that tells the driver what comes next. It can be anywhere on the screen:
  *   Stop at / Kenwood Palace  18:01½ / Platform 2  Expt. 18:02
  *   Then depart / Kenwood Palace - P2  18:02
  *   At Platform  18:02:14
- * Returns null when the panel is not there. `station` is a name from `stops`, or null with
- * `unknown` holding what was read. `box` is where the panel is and `spot` where the arrival time is.
+ * While the train stands at a station, the departure moves to the top:
+ *   Depart / Kenwood Palace  18:02 / Platform 2, then the next part ("Then stop at")
+ * `standing` tells the two apart. Returns null when the panel is not there. `station` is a name from `stops`, or null with
+ * `unknown` holding what was read. `box` is where the panel is and `times` its column of times.
+ * `missing` holds a station of `known` that the panel shows but `stops` lacks; its time is null if not legible.
  */
-export function parseCab(words, stops) {
+export function parseCab(words, stops, known = []) {
   const names = stops.map((s) => s.name);
+  const listed = new Set(names.map(findStation));
+  const others = known.filter((n) => !names.includes(n) && !listed.has(n));
   const segs = toSegments(words);
   const heading = (s) => {
     if (/\d/.test(s.text)) return null;
     if (similarity(s.text, 'Stop at') > 0.8 || similarity(s.text, 'Then stop at') > 0.8) return 'stop';
     if (similarity(s.text, 'Depart') > 0.8 || similarity(s.text, 'Then depart') > 0.8) return 'depart';
+    if (similarity(s.text, 'Pass') > 0.8 || similarity(s.text, 'Then pass') > 0.8) return 'pass';
     return null;
   };
-  const blocks = [];
+  const all = [];
   for (const label of segs) {
     const kind = heading(label);
     if (!kind) continue;
@@ -37,43 +50,64 @@ export function parseCab(words, stops) {
         .map((s) => /^Platform\s+(\d{1,2}[A-Z]?)\b/i.exec(s.text)?.[1])
         .find(Boolean) ??
       null;
-    blocks.push({ kind, label, under, raw: own[1].trim(), name: bestMatch(own[1], names, 0.75), platform });
+    all.push({ kind, then: /^\W*th/i.test(label.text), label, under, raw: own[1].trim(), name: bestMatch(own[1], [...names, ...others], 0.75), platform });
   }
-  const main = blocks.find((b) => b.kind === 'stop') ?? blocks[0];
+  // Other text on the screen, like this app's own window, can hold these words too.
+  const sure = (b) => (b.name ? 2 : 0) + (b.platform ? 1 : 0);
+  const anchor = all.toSorted((a, b) => sure(b) - sure(a))[0];
+  const blocks = all.filter((b) => Math.abs(b.label.x0 - anchor.label.x0) < anchor.label.h * 2 && Math.abs(b.label.cy - anchor.label.cy) < anchor.label.h * 8);
+
+  // The part at the top is about now. "Then stop at" is about the station after it: only right
+  // where the train passes the one at the top, otherwise the top was not legible.
+  const main = blocks.find((b) => b.kind === 'stop' && !b.then) ?? blocks.find((b) => b.kind === 'depart')
+    ?? (blocks.some((b) => b.kind === 'pass' && !b.then) ? blocks.find((b) => b.kind === 'stop') : null);
   if (!main) return null;
+  const standing = main.kind === 'depart' && !main.then;
   // The game shows its clock in the top bar as well, so only what is below the heading counts.
   const { label } = main;
   const below = segs.filter((s) => s.cy > label.cy && s.cy - label.cy < label.h * 14 && s.x0 > label.x0 - label.h * 2 && s.x0 - label.x0 < label.h * 40);
-  const clockSeg = below.find((s) => /\d{1,2}:\d{2}:\d\s?\d/.test(s.text));
-  const expected = below.map((s) => /Exp[a-z]*[.,:]?\s*(\d{1,2}:\d{2})/i.exec(s.text)?.[1]).find(Boolean);
+  const clockSeg = below.find((s) => CLOCK.test(s.text));
+  const expected = below.map((s) => /Exp[a-z]*[.,:]*\s*(\d.*)/i.exec(s.text)?.[1]).map((t) => (t ? time(t) : null)).find((t) => t !== null) ?? null;
   // "Depart" alone could be anything; the panel has its running clock, a platform or a second part too.
-  if (!(clockSeg || expected || blocks.length > 1 || main.platform || (main.kind === 'stop' && main.name))) return null;
+  if (!(clockSeg || expected !== null || blocks.length > 1 || main.platform || (main.kind === 'stop' && names.includes(main.name)))) return null;
 
-  // Next to the station: when the train arrives there. Its departure is in the part below.
-  const arrives = main.kind !== 'stop' ? null : below
-    .filter((s) => s !== clockSeg && !/Exp/i.test(s.text) && s.x1 > main.under.x1 - 1 && Math.abs(s.cy - main.under.cy) < Math.max(s.h, main.under.h) * 0.6)
+  const timeBeside = ({ under }) => below
+    .filter((s) => s !== clockSeg && !/Exp/i.test(s.text) && s.x1 > under.x1 - 1 && Math.abs(s.cy - under.cy) < Math.max(s.h, under.h) * 0.6)
     .map((s) => time(s.text)).find((t) => t !== null) ?? null;
+  // On the way, the arrival is next to the station and its departure in the part below.
+  const arrives = main.kind === 'stop' ? timeBeside(main) : null;
+  const departs = blocks.find((b) => b.kind === 'depart' && b.name === main.name && (main.name || b === main));
 
-  // The bold time with its ½ is hard to read together with the rest: this is where to look closer.
+  // The thin and red figures are hard to read together with the rest: this is where to look closer.
   const size = Math.min(label.h, main.under.h);
-  const spot = main.kind !== 'stop' ? null : {
-    x0: Math.floor(label.x0 + size * 14), y0: Math.floor(main.under.cy - size * 1.4),
-    x1: Math.ceil(label.x0 + size * 24), y1: Math.ceil(main.under.cy + size * 1.2), h: size,
+  // With only the second part legible, the first one is above it.
+  const top = label.y0 - (main.then ? size * 6 : 0);
+  const times = {
+    x0: Math.floor(label.x0 + size * 12), y0: Math.floor(top - size * 0.5),
+    x1: Math.ceil(label.x0 + size * 24), y1: Math.ceil(label.y0 + size * 10), h: size,
   };
 
   const platforms = {};
   for (const b of blocks) if (b.name && b.platform) platforms[b.name] = b.platform;
   const near = segs.filter((s) => s.y0 >= main.label.y0 - 2 && s.y1 <= (clockSeg?.y1 ?? main.label.y1 + main.label.h * 11) + 2 && s.x0 >= main.label.x0 - main.label.h * 2 && s.x1 <= (clockSeg ? clockSeg.x1 + label.h * 2 : label.x0 + label.h * 28));
+  const station = names.includes(main.name) ? main.name : null;
+  const departure = departs ? timeBeside(departs) : null;
+  const passes = blocks.find((b) => b.kind === 'pass' && !b.then);
+  const lacks = [passes, main].find((b) => others.includes(b?.name));
+  const when = lacks === main ? departure : lacks && timeBeside(lacks);
   return {
-    station: main.name,
-    unknown: main.name ? null : main.raw,
+    station,
+    unknown: station ? null : main.name ?? main.raw,
+    missing: lacks ? { name: lacks.name, time: when, arrival: lacks === main ? arrives : null, platform: lacks.platform, pass: lacks === passes } : null,
     platforms,
+    standing,
     arrival: arrives,
-    spot,
-    expected: expected ? parseTime(expected) : null,
-    clock: clockSeg ? time(/\d{1,2}:\d{2}/.exec(clockSeg.text)[0]) : null,
+    departure,
+    times,
+    expected,
+    clock: clockSeg ? parseTime(CLOCK.exec(clockSeg.text).slice(1).join(':').replace(/\s/, '')) : null,
     box: {
-      x0: Math.min(...near.map((s) => s.x0)), y0: Math.min(...near.map((s) => s.y0)),
+      x0: Math.min(...near.map((s) => s.x0)), y0: Math.min(top, ...near.map((s) => s.y0)),
       // Without the clock in its corner, the panel's usual size says how far it goes.
       x1: Math.max(...near.map((s) => s.x1), clockSeg ? 0 : label.x0 + label.h * 24),
       y1: Math.max(...near.map((s) => s.y1), clockSeg ? 0 : label.y0 + label.h * 10), h: main.label.h,
@@ -81,18 +115,45 @@ export function parseCab(words, stops) {
   };
 }
 
-/** The time in the words of a closer look, or null. */
-export const timeIn = (words) => toSegments(words).map((s) => time(s.text)).find((t) => t !== null) ?? null;
+/** Reads the panel again with the words of a closer look at `times`, to fill in what was not legible. */
+export function addTimes(cab, words, closer, stops, known) {
+  const { times } = cab;
+  const inside = (w) => w.x1 > times.x0 && w.x0 < times.x1 && w.y1 > times.y0 && w.y0 < times.y1;
+  const figures = (w) => /\d{2}|:|^Exp/i.test(w.text);
+  const again = parseCab([...words.filter((w) => !inside(w) || !figures(w)), ...closer.filter(figures)], stops, known);
+  if (!again || again.standing !== cab.standing || again.station !== cab.station || again.missing?.name !== cab.missing?.name) return cab;
+  const best = { ...cab };
+  for (const key of ['arrival', 'departure', 'expected', 'clock']) best[key] = again[key] ?? cab[key];
+  if (cab.missing) best.missing = { ...cab.missing, time: again.missing.time ?? cab.missing.time, arrival: again.missing.arrival ?? cab.missing.arrival };
+  return best;
+}
 
 /**
- * Whole minutes late at departure: either the train is expected after its departure time, or
- * that time has gone by and it is still there. A late arrival that the stop makes up for is 0.
+ * Whole minutes late: on the way, the train is expected ("Expt.") after its arrival time; or its
+ * departure time has gone by and it is still there. A half minute counts as a whole one.
  */
-export function cabDelay({ expected, clock }, departure, last = false) {
-  const late = expected === null ? 0 : wrap(expected - departure);
+export function cabDelay({ expected, clock, standing = false }, departure, arrival = null, last = false) {
+  const late = expected === null ? 0 : wrap(expected - (standing ? departure : arrival ?? departure));
   // Nothing departs from the last station, and hours past means a different day or service.
   const waited = last || clock === null ? 0 : wrap(clock - departure);
   return Math.max(0, late, waited > 180 ? 0 : waited);
+}
+
+/** Counts what was read for one station and names the value that is clearly ahead. */
+class Votes {
+  constructor(need) {
+    this.need = need;
+    this.name = null;
+    this.counts = new Map();
+  }
+
+  add(name, value) {
+    if (name !== this.name) this.counts.clear();
+    this.name = name;
+    if (value !== null) this.counts.set(value, (this.counts.get(value) ?? 0) + 1);
+    const [first, second] = [...this.counts].sort((a, b) => b[1] - a[1]);
+    return first && first[1] >= this.need && first[1] - (second?.[1] ?? 0) >= 2 ? first[0] : null;
+  }
 }
 
 /** Passes on a reading once it has been seen often enough to trust. */
@@ -102,15 +163,29 @@ export class CabTracker {
     this.key = null;
     this.clock = null;
     this.arrival = null;
+    this.departures = new Votes(2);
+    this.lacks = new Votes(3);
+    this.platform = null;
+    this.expected = { station: null, standing: false, time: null, missed: 0 };
   }
 
-  /** Returns { station, delay, platforms, clock } or null while still unsure. */
+  /** Returns the station to add to the timetable once three readings agree on its time. */
+  missing(cab) {
+    if (!cab) return null;
+    const { missing } = cab;
+    if (missing?.name !== this.lacks.name) this.platform = null;
+    this.platform = missing?.platform ?? this.platform;
+    const time = this.lacks.add(missing?.name ?? null, missing?.time ?? null);
+    return time === null ? null : { ...missing, time, platform: this.platform };
+  }
+
+  /** Returns { station, delay, platforms, arrival, departure, clock } or null while still unsure. */
   add(cab, stops) {
     // The clock moves the times of the whole room, so one misread digit must not get through.
     const previous = this.clock;
     this.clock = cab?.clock ?? null;
     const steady = previous !== null && this.clock !== null && [0, 1].includes(wrap(this.clock - previous));
-    const arrival = cab ? `${cab.station}|${arrivalBefore(cab.arrival, stops.find((s) => s.name === cab.station)?.time)}` : null;
+    const arrival = cab ? `${cab.station}|${arrivalBefore(cab.arrival, cab.departure ?? stops.find((s) => s.name === cab.station)?.time)}` : null;
     const sameArrival = arrival === this.arrival;
     this.arrival = arrival;
     const stop = stops.find((s) => s.name === cab?.station);
@@ -119,12 +194,19 @@ export class CabTracker {
       this.key = null;
       return null;
     }
-    const delay = cabDelay(cab, stop.time, stop === stops.at(-1));
+    // The panel is right about the departure when the timetable was misread; hours apart is a misreading.
+    const near = Number.isInteger(cab.departure) && Math.abs(wrap(cab.departure - stop.time)) <= 30;
+    const departure = this.departures.add(cab.station, near ? cab.departure : null);
+    const time = departure ?? (near ? cab.departure : stop.time);
+    // "Expt." is easier to miss than to misread, so it only counts as gone after three looks without it.
+    const same = this.expected.station === cab.station && this.expected.standing === cab.standing;
+    if (cab.expected !== null || !same || ++this.expected.missed >= 3) this.expected = { station: cab.station, standing: cab.standing, time: cab.expected, missed: 0 };
+    const arrives = arrivalBefore(stop.arrival, time) ?? arrivalBefore(cab.arrival, time);
+    const delay = cabDelay({ ...cab, expected: this.expected.time }, time, arrives, stop === stops.at(-1));
     const key = `${cab.station}|${delay}`;
     this.count = key === this.key ? this.count + 1 : 1;
     this.key = key;
-    // The red "Expt." is easier to miss than to misread, so its absence needs more proof.
-    if (this.count < (cab.expected === null ? 3 : 2)) return null;
-    return { station: cab.station, delay, platforms: cab.platforms, arrival: sameArrival ? arrivalBefore(cab.arrival, stop.time) : null, clock: steady ? cab.clock : null };
+    if (this.count < (this.expected.time === null ? 3 : 2)) return null;
+    return { station: cab.station, delay, platforms: cab.platforms, arrival: sameArrival ? arrivalBefore(cab.arrival, time) : null, departure, clock: steady ? cab.clock : null };
   }
 }

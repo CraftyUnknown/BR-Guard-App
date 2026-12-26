@@ -14,6 +14,7 @@ export const REPLIES = ['Ready', 'Wait', 'Problem'];
 const MAX_PASSENGERS = 100;
 const MAX_DISPATCHERS = 10;
 const MAX_QUEUE = 10;
+const MAX_STOPS = 60;
 /** Seconds before departure at which the guard is told. */
 const SOON = 30;
 const CAB_FRESH = 60_000;
@@ -36,7 +37,7 @@ const PLATFORM = /^\d{1,2}[A-Z]?$/;
 
 function cleanTimetable({ service, stops, next }) {
   if (!SERVICE_TYPES.includes(service)) throw invalid('Choose a service type.');
-  if (!Array.isArray(stops) || stops.length < 2 || stops.length > 60) throw invalid('A timetable needs between 2 and 60 stations.');
+  if (!Array.isArray(stops) || stops.length < 2 || stops.length > MAX_STOPS) throw invalid(`A timetable needs between 2 and ${MAX_STOPS} stations.`);
   const cleaned = stops.map((s) => {
     const name = cleanText(s?.name, 40);
     if (!name) throw invalid('Every station needs a name.');
@@ -116,11 +117,33 @@ export class Rooms {
     delete room.computerAuto[computer];
   }
 
+  /** Adds a station that the driver's screen shows but the timetable lacks. Returns false if it does not fit. */
+  addFromCab(room, { name: read, time, arrival, platform, pass }) {
+    const name = cleanText(read, 40);
+    const { stops } = room;
+    if (!name || !Number.isInteger(time) || time < 0 || time > 1439) throw invalid('That station could not be read.');
+    if (room.next >= stops.length || stops.length >= MAX_STOPS || stops.some((s) => s.name === name)) return false;
+    const after = (t) => ((((t - time + 720) % 1440) + 1440) % 1440) - 720;
+    const later = stops.findIndex((s) => after(s.time) > 0);
+    const index = later < 0 ? stops.length : later;
+    // An hour from anything else, it belongs to another train.
+    if (Math.min(...stops.map((s) => Math.abs(after(s.time)))) > 60) return false;
+    if (pass === true && index === stops.length) return false;
+    stops.splice(index, 0, { name, time, delay: stops[Math.max(0, index - 1)].delay, platform: PLATFORM.test(platform ?? '') ? platform : null, arrival: arrivalBefore(arrival, time), pass: pass === true });
+    room.touched = this.now();
+    if (index < room.next) room.next++;
+    room.next = nextCall(stops, room.next);
+    if (room.held !== null && room.held >= index) room.held++;
+    for (const a of room.alerts) if (a.stop !== null && a.stop >= index) a.stop++;
+    this.#alert(room, 'driver', 'message', `{time} ${name} added from the driver’s screen`, { time: time + stops[index].delay });
+    return true;
+  }
+
   /**
    * What the driver's screen shows. Only changes against the last report count, so anything
    * a person sets in between is not overwritten by the same report arriving again.
    */
-  syncCab(room, { station, delay, platforms, arrival, clock }) {
+  syncCab(room, { station, delay, platforms, arrival, departure, clock }) {
     const index = room.stops.findIndex((s) => s.name === station);
     if (index < 0 || !Number.isInteger(delay) || delay < 0 || delay > 720) throw invalid('That station is not on the timetable.');
     room.touched = room.cab.at = this.now();
@@ -133,6 +156,10 @@ export class Rooms {
       if (PLATFORM.test(p ?? '')) s.platform = p;
     }
     const stop = room.stops[index];
+    if (Number.isInteger(departure) && departure >= 0 && departure < 1440 && departure !== stop.time) {
+      stop.time = departure;
+      stop.arrival = arrivalBefore(stop.arrival, departure);
+    }
     stop.arrival = arrivalBefore(arrival, stop.time) ?? stop.arrival;
     const moved = room.cab.station !== station;
     if (moved && room.next !== nextCall(room.stops, index)) this.#moveTo(room, index);

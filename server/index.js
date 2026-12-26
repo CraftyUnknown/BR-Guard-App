@@ -254,6 +254,8 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
       const text = rooms.signal(room);
       if (text) for (const ws of [room.online.guard, room.online.desktop]) if (ws) send(ws, { t: 'desktop-result', text });
       broadcast(room);
+    } else if (role === 'cab' && action?.type === 'add') {
+      if (rooms.addFromCab(room, action)) broadcast(room);
     } else if (role === 'cab' && action?.type === 'cab') {
       rooms.syncCab(room, action);
       broadcast(room);

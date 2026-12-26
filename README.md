@@ -83,7 +83,7 @@ The button on the start screen shows whether the server is online and how fast i
 
 ## Driver's computer
 
-With the driver's PC linked, the "Stop at …" panel sets the next station, its arrival time, delay, platform and clock, and skipping by time pauses. The panel can be anywhere on the screen. Changes you make by hand stay until the panel shows something new. Station names must match the room's timetable.
+With the driver's PC linked, the "Stop at …" panel sets the next station, its arrival time, delay (from the red "Expt." time), platform and clock, and skipping by time pauses. While the train stands at a station, the panel's "Depart" part gives the departure time and delay, and corrects a departure that was misread from the timetable. The panel can be anywhere on the screen. Changes you make by hand stay until the panel shows something new. A station the timetable lacks is added with its time and platform; switch that off with "Add missing stations to the timetable".
 
 ## Overlay
 
