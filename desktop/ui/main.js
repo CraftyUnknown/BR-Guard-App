@@ -1,0 +1,239 @@
+import '@fontsource-variable/overpass';
+import QRCode from 'qrcode';
+import { chooseClick } from '../../shared/auto.js';
+import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
+import { readFrame } from '../../shared/scan.js';
+import { validateTicket } from '../../shared/ticket.js';
+import { describeDelay, formatTime, ukToday } from '../../shared/time.js';
+import { h, store, toast } from '../../web/src/dom.js';
+import { Connection, normaliseServer, serverAddress } from '../../web/src/net.js';
+import { frameFrom, warmUp } from '../../web/src/ocr.js';
+import '../../web/src/style.css';
+import './desktop.css';
+
+const app = document.getElementById('app');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Clicking is always off after a start; only the harmless choices are remembered.
+const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', screen: '', ...store.get('desktop') };
+Object.assign(config, { accept: false, reject: false, smartcard: false });
+
+let room = null;
+let online = false;
+let screens = [];
+let verdict = { status: 'reading', reasons: ['No ticket checked yet'] };
+const log = [];
+const panel = { tariffs: {} };
+
+const anyAuto = () => config.accept || config.reject || config.smartcard;
+const remember = () => store.set('desktop', { trigger: config.trigger, screen: config.screen });
+
+const connection = new Connection({
+  joined(seat) {
+    online = true;
+    store.set('desktop-seat', seat);
+    announce();
+  },
+  state(next) {
+    room = next;
+    online = true;
+    draw();
+  },
+  offline() {
+    online = false;
+    room ? draw() : null;
+  },
+  error({ code, message }) {
+    toast(message, 'bad');
+    if (code === 'unlinked' || code === 'no_room') {
+      store.set('desktop-seat', null);
+      stopClicking();
+      room = null;
+      pair();
+    } else if (['unreachable', 'address', 'replaced'].includes(code)) {
+      room = null;
+      drawPairing(null);
+    }
+  },
+  other(msg) {
+    if (msg.t === 'pair') drawPairing(msg.code);
+    if (msg.t === 'scan' && config.trigger === 'phone') check(msg.status);
+  },
+});
+
+function announce() {
+  window.desktop.arm(anyAuto());
+  connection.act({ type: 'auto', on: anyAuto() });
+}
+
+function stopClicking() {
+  Object.assign(config, { accept: false, reject: false, smartcard: false });
+  announce();
+}
+
+window.desktop.onStop(() => {
+  stopClicking();
+  toast('Automatic clicking stopped');
+  if (room) draw();
+});
+
+function pair() {
+  if (!serverAddress()) return drawPairing(null);
+  const seat = store.get('desktop-seat');
+  connection.open(seat ? { t: 'join', ...seat } : { t: 'desktop' });
+}
+
+async function drawPairing(code) {
+  const input = h('input', { value: serverAddress(), placeholder: 'https://your-server.example', spellcheck: false, 'aria-label': 'Server address' });
+  const link = code && `${serverAddress()}/?link=${code}`;
+  const svg = link && (await QRCode.toString(link, { type: 'svg', margin: 2, errorCorrectionLevel: 'M' }));
+  const qr = svg && h('img.qr', { src: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, alt: 'Code that links this computer' });
+  app.replaceChildren(
+    h('div.home', {},
+      h('header', {}, h('h1', {}, 'BR Guard Desktop')),
+      qr
+        ? h('section.pairing', {}, h('h2', {}, 'Link the guard’s phone'), h('p.hint', {}, 'In your room, tap “Link PC” and scan this code.'), qr, h('p', {}, 'Or type ', h('strong.pair-code', {}, code)))
+        : h('p.status.bad', {}, serverAddress() ? 'Not connected to the server.' : 'Set the server address to begin.'),
+      h('details.server', { open: !qr }, h('summary', {}, 'Server address'),
+        h('form', { onsubmit: (e) => {
+          e.preventDefault();
+          try {
+            store.set('server', normaliseServer(input.value) || null);
+            pair();
+          } catch {
+            toast('That is not a valid address.', 'bad');
+          }
+        } }, input, h('button', {}, 'Connect')),
+        h('p.hint', {}, 'The address of the BR Guard website you use on your phone.')),
+    ),
+  );
+}
+
+function draw() {
+  const next = room.stops[room.next];
+  const option = (key, title, text) =>
+    h('label.option', {},
+      h('input', { type: 'checkbox', checked: config[key], onchange: (e) => { config[key] = e.target.checked; announce(); draw(); } }),
+      h('strong', {}, title), h('span', {}, text));
+  const trigger = (value, text) =>
+    h('label.option', {}, h('input', { type: 'radio', name: 'trigger', checked: config.trigger === value, onchange: () => { config.trigger = value; remember(); draw(); } }), h('strong', {}, text));
+
+  app.replaceChildren(
+    h('div.desk', {},
+      h('header', {},
+        h('div', {}, h('strong', {}, `Linked to room ${room.code}`),
+          h('span', {}, next ? `Next: ${formatTime(next.time + room.delay)} ${next.name}. ${describeDelay(room.delay)}` : 'All stations called at')),
+        h('button.quiet', { onclick: () => { stopClicking(); connection.close(); store.set('desktop-seat', null); room = null; pair(); } }, 'Unlink')),
+      online ? null : h('p.banner.bad', {}, 'Connection lost. Reconnecting'),
+      h(`section.result.${verdict.status}`, { role: 'status' }, h('strong', {}, { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Waiting' }[verdict.status]), h('p', {}, verdict.reasons.join('. '))),
+      h('section', {}, h('h2', {}, 'Click for me'),
+        option('accept', 'Accept valid tickets', 'Presses “Accept Ticket”'),
+        option('reject', 'Reject invalid tickets', 'Clicks the item that is wrong'),
+        option('smartcard', 'Scan smartcards', 'Clicks the card so its details open'),
+        h('p.warning', {}, 'Automatic clicking may break Roblox’s or the game’s rules and could cost you your account. Press F8 to stop at any time. Doubtful tickets are always left to you.')),
+      h('section', {}, h('h2', {}, 'When to check'),
+        trigger('phone', 'When the phone has checked a ticket'),
+        trigger('watch', 'All the time, by watching this screen'),
+        screens.length > 1 ? h('select', { 'aria-label': 'Screen the game is on', onchange: (e) => { config.screen = e.target.value; remember(); } }, ...screens.map((s) => h('option', { value: s.id, selected: s.id === config.screen }, s.label))) : null,
+        h('button', { onclick: () => check(null, true) }, 'Check this screen now')),
+      h('section', {}, h('h2', {}, 'Recent'), log.length ? h('ol.log', {}, ...log.map((l) => h('li', {}, h('time', {}, l.at), l.text))) : h('p.hint', {}, 'Nothing yet')),
+    ),
+  );
+}
+
+function record(text) {
+  log.unshift({ at: new Date().toTimeString().slice(0, 5), text });
+  log.length = Math.min(log.length, 12);
+  connection.act({ type: 'result', text });
+}
+
+/** Takes a picture of the game's screen, or returns null when no ticket is open on it. */
+async function snap() {
+  const { width, height, bgra, mask } = await window.desktop.capture(config.screen);
+  const rgba = new Uint8ClampedArray(bgra.length);
+  for (let i = 0; i < bgra.length; i += 4) {
+    rgba[i] = bgra[i + 2];
+    rgba[i + 1] = bgra[i + 1];
+    rgba[i + 2] = bgra[i];
+    rgba[i + 3] = 255;
+  }
+  const canvas = h('canvas', { width, height });
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.putImageData(new ImageData(rgba, width, height), 0, 0);
+  if (mask) ctx.fillRect(mask.x, mask.y, mask.w, mask.h);
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+  const accept = findAcceptButton(pixels, width, height);
+  return accept && { canvas, pixels, width, height, accept };
+}
+
+async function look() {
+  const shot = await snap();
+  if (!shot) return null;
+  const read = { ...(await readFrame(frameFrom(shot.canvas), room.stops)), accept: shot.accept };
+  if (read.panel.today) panel.today = read.panel.today;
+  if (read.panel.returnsUntil) panel.returnsUntil = read.panel.returnsUntil;
+  Object.assign(panel.tariffs, read.panel.tariffs);
+  const result = validateTicket(read.fields, { stops: room.stops, next: room.next, today: panel.today ?? ukToday(), returnsUntil: panel.returnsUntil, tariffs: panel.tariffs });
+  return { shot, read, result, id: JSON.stringify([read.fields, result.status]) };
+}
+
+let busy = false;
+let done = { id: null, at: 0, tries: 0 };
+
+/** One full check: read, decide, make sure nothing changed, then click. */
+async function check(phoneStatus = null, manual = false) {
+  if (busy || !room) return;
+  busy = true;
+  const wanted = { ...config };
+  try {
+    const first = await look();
+    if (!first) {
+      if (manual || phoneStatus) {
+        verdict = { status: 'reading', reasons: ['No open ticket found on this screen'] };
+        draw();
+      }
+      return;
+    }
+    if (JSON.stringify(verdict) !== JSON.stringify(first.result)) {
+      verdict = first.result;
+      draw();
+    }
+    if (phoneStatus && ['valid', 'invalid'].includes(first.result.status) && first.result.status !== phoneStatus) {
+      record(`Phone says ${phoneStatus}, screen reads ${first.result.status}. Left for you`);
+      return draw();
+    }
+    const click = chooseClick(first.read, first.result, config);
+    if (!click) return;
+    const same = done.id === first.id && Date.now() - done.at < 15_000;
+    if (same && (done.tries >= 2 || Date.now() - done.at < 3000)) return;
+    // Settings changed while reading: this check no longer counts.
+    if (wanted.trigger !== config.trigger || !config[click.action] || !wanted[click.action]) return;
+    // Reading takes a moment. Make sure the very same ticket is still there before clicking.
+    const now = await snap();
+    if (!now || !sameSpots(first.shot, now, first.read.boxes)) return;
+    const { box } = click;
+    const res = await window.desktop.click(config.screen, (box.x0 + box.x1) / 2 / now.width, (box.y0 + box.y1) / 2 / now.height);
+    done = { id: first.id, at: Date.now(), tries: same ? done.tries + 1 : 1 };
+    record(res.ok ? click.text : `Not clicked: ${res.why}`);
+    draw();
+    // A scanned smartcard opens its details: carry straight on and judge them.
+    if (res.ok && click.action === 'smartcard') setTimeout(() => check(), 900);
+  } catch (err) {
+    console.error(err);
+    verdict = { status: 'reading', reasons: [err.message.replace(/^Error invoking.*?Error: /, '')] };
+    draw();
+  } finally {
+    busy = false;
+  }
+}
+
+(async function watch() {
+  for (;;) {
+    if (room && online && config.trigger === 'watch') await check();
+    await wait(400);
+  }
+})();
+
+screens = await window.desktop.screens();
+if (!screens.some((s) => s.id === config.screen)) config.screen = screens[0].id;
+warmUp();
+pair();

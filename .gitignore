@@ -1,0 +1,9 @@
+node_modules/
+dist/
+data/
+web/public/ocr/
+*.log
+.DS_Store
+desktop/build/
+desktop/release/
+android/app/build/

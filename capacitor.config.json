@@ -1,0 +1,7 @@
+{
+  "appId": "at.brguard.app",
+  "appName": "BR Guard",
+  "webDir": "dist",
+  "backgroundColor": "#0d1b2a",
+  "android": { "allowMixedContent": true }
+}

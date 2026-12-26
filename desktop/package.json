@@ -1,0 +1,64 @@
+{
+  "name": "br-guard-desktop",
+  "productName": "BR Guard Desktop",
+  "version": "1.0.0",
+  "description": "Desktop companion for BR Guard",
+  "author": "BR Guard",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "ui": "cd .. && npm run assets && vite build --config desktop/vite.config.js",
+    "start": "npm run ui && electron .",
+    "dist": "npm run ui && electron-builder --publish never"
+  },
+  "build": {
+    "appId": "at.brguard.desktop",
+    "files": [
+      "main.js",
+      "preload.cjs",
+      "build/**"
+    ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "artifactName": "BR-Guard-Desktop-Setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "BR-Guard-Desktop-Portable.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.utilities",
+      "icon": "icon.png",
+      "artifactName": "BR-Guard-Desktop-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "icon.png",
+      "artifactName": "BR-Guard-Desktop.${ext}"
+    }
+  },
+  "dependencies": {
+    "@nut-tree-fork/nut-js": "^4.2.6"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

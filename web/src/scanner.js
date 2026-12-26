@@ -1,0 +1,249 @@
+import { readFrame } from '../../shared/scan.js';
+import { TARIFFS, TicketTracker, validateTicket } from '../../shared/ticket.js';
+import { showDate, ukToday } from '../../shared/time.js';
+import { h, openDialog } from './dom.js';
+import { canvasFromFile, frameFrom, warmUp } from './ocr.js';
+
+const LABELS = {
+  type: 'Type', from: 'From', to: 'To', date: 'Date', until: 'Valid until', card: 'Fourthcard',
+  cardUntil: 'Card expiry', class: 'Class', discount: 'Discount', smartcard: 'Smartcard',
+};
+const TITLES = { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Scanning' };
+
+// What the game's info panel said last; kept between openings of the scanner.
+const panel = { today: null, returnsUntil: null, readAt: 0, tariffs: { anytime: true, offpeak: true, superoffpeak: true } };
+
+export function openScanner(getRoom, act) {
+  let running = true;
+  let stream = null;
+  let region = null;
+  let count = 0;
+  let photo = 0;
+  let last = '';
+  let reported = '';
+  let lastFields = {};
+  const tracker = new TicketTracker();
+
+  const video = h('video', { playsInline: true, muted: true, autoplay: true });
+  const still = h('canvas.still', { hidden: true });
+  const overlay = h('canvas.overlay');
+  const title = h('strong', {}, TITLES.reading);
+  const reasons = h('p', {}, 'Starting the camera');
+  const facts = h('dl.facts');
+  const verdict = h('section.verdict.reading', { 'aria-live': 'polite' }, h('div.verdict-text', {}, title, reasons), facts);
+  const tariffs = h('div.tariffs', { role: 'group', 'aria-label': 'Ticket types valid now' });
+  const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => file.files[0] && readStill(file.files[0]) });
+  const nextButton = h('button', { onclick: resume }, 'Next ticket');
+
+  const dialog = openDialog(
+    (close) => [
+      h('div.view', {}, video, still, overlay),
+      h('header.scan-bar', {}, h('button', { onclick: close }, 'Close'), tariffs, h('button', { onclick: () => file.click() }, 'Use photo'), nextButton, file),
+      verdict,
+    ],
+    'scanner',
+  );
+  dialog.addEventListener('close', () => {
+    running = false;
+    stream?.getTracks().forEach((t) => t.stop());
+  });
+
+  function drawTariffs() {
+    tariffs.replaceChildren(
+      ...Object.entries(TARIFFS).map(([key, label]) =>
+        h('button.tariff', {
+          'aria-pressed': String(panel.tariffs[key]),
+          title: 'Tap to change. Updates by itself when the camera sees the game’s info panel.',
+          onclick: () => {
+            panel.tariffs[key] = !panel.tariffs[key];
+            drawTariffs();
+            if (Object.keys(lastFields).length) show(judge(lastFields), lastFields);
+          },
+        }, label),
+      ),
+    );
+  }
+
+  function learn(seen) {
+    if (seen.today) Object.assign(panel, { today: seen.today, readAt: Date.now() });
+    if (seen.returnsUntil) panel.returnsUntil = seen.returnsUntil;
+    if (seen.tariffs) {
+      Object.assign(panel.tariffs, seen.tariffs);
+      drawTariffs();
+    }
+  }
+
+  function judge(fields) {
+    const { stops, next } = getRoom();
+    const fresh = Date.now() - panel.readAt < 15 * 60_000;
+    return validateTicket(fields, {
+      stops,
+      next,
+      today: (fresh && panel.today) || ukToday(),
+      returnsUntil: (fresh && panel.returnsUntil) || undefined,
+      tariffs: panel.tariffs,
+    });
+  }
+
+  function show(result, fields) {
+    lastFields = fields;
+    verdict.className = `verdict ${result.status}`;
+    title.textContent = TITLES[result.status];
+    reasons.textContent = result.reasons.join('. ');
+    const values = {
+      type: fields.type,
+      from: fields.from,
+      to: fields.to,
+      date: fields.date && showDate(fields.date),
+      until: fields.until && showDate(fields.until),
+      discount: fields.discount,
+      card: fields.card && `${fields.card}${fields.cardUntil ? `, until ${showDate(fields.cardUntil)}` : ''}`,
+    };
+    facts.replaceChildren(...Object.entries(values).filter(([, v]) => v).map(([k, v]) => h('div', {}, h('dt', {}, LABELS[k]), h('dd', {}, v))));
+  }
+
+  /** Red squares around everything recognised. placed: how the frame sits on the screen. */
+  function drawBoxes(boxes, placed, wrong = []) {
+    const ratio = window.devicePixelRatio || 1;
+    const { width, height } = overlay.getBoundingClientRect();
+    overlay.width = width * ratio;
+    overlay.height = height * ratio;
+    const c = overlay.getContext('2d');
+    c.scale(ratio, ratio);
+    c.lineWidth = 2.5;
+    c.font = '600 12px "Overpass Variable", sans-serif';
+    for (const b of boxes) {
+      const x = b.x0 * placed.k + placed.x - 4;
+      const y = b.y0 * placed.k + placed.y - 4;
+      const w = (b.x1 - b.x0) * placed.k + 8;
+      const hgt = (b.y1 - b.y0) * placed.k + 8;
+      c.strokeStyle = '#ff2d2d';
+      c.strokeRect(x, y, w, hgt);
+      // Only the item at fault gets a name tag, so the ticket itself stays readable.
+      const label = wrong.includes(b.key) && LABELS[b.key];
+      if (!label) continue;
+      c.fillStyle = 'rgb(255 45 45 / .35)';
+      c.fillRect(x, y, w, hgt);
+      const tw = c.measureText(label).width + 8;
+      c.fillStyle = '#ff2d2d';
+      c.fillRect(x + w - tw, y - 15, tw, 15);
+      c.fillStyle = '#fff';
+      c.fillText(label, x + w - tw + 4, y - 3);
+    }
+  }
+
+  /** Tells the linked computer to check, and if set up, answer, the ticket on its screen. */
+  function report(result, fields) {
+    if (result.status === 'reading') reported = '';
+    if (!['valid', 'invalid'].includes(result.status) || !getRoom().desktop.online) return;
+    const ticket = JSON.stringify([result, fields.from, fields.to, fields.type, fields.card]);
+    if (ticket === reported) return;
+    reported = ticket;
+    act({ type: 'scan', status: result.status });
+  }
+
+  /** The part of the video that is visible on screen, at camera resolution. */
+  function grab() {
+    const { width, height } = video.getBoundingClientRect();
+    const scale = Math.max(width / video.videoWidth, height / video.videoHeight);
+    const w = Math.round(width / scale);
+    const hgt = Math.round(height / scale);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = hgt;
+    canvas.getContext('2d', { willReadFrequently: true }).drawImage(video, (video.videoWidth - w) / 2, (video.videoHeight - hgt) / 2, w, hgt, 0, 0, w, hgt);
+    return { canvas, placed: { k: scale, x: 0, y: 0 } };
+  }
+
+  async function loop() {
+    while (running) {
+      if (!still.hidden || video.readyState < 2 || document.hidden || !video.videoWidth) {
+        await new Promise((r) => setTimeout(r, 200));
+        continue;
+      }
+      const { canvas, placed } = grab();
+      try {
+        // Every few frames look at the whole picture again, to catch the info panel.
+        const read = await readFrame(frameFrom(canvas), getRoom().stops, count++ % 5 === 0 ? null : region);
+        if (!running) return;
+        if (!still.hidden) continue;
+        region = read.boxes.length ? read.region : null;
+        learn(read.panel);
+        const fields = tracker.add(read.fields);
+        const result = judge(fields);
+        drawBoxes(read.boxes, placed, result.wrong);
+        const signature = JSON.stringify(result);
+        // Only commit to a verdict once two frames in a row agree on it.
+        const firm = result.status === 'reading' || result.status === 'check' || signature === last;
+        last = signature;
+        if (firm) report(result, fields);
+        show(firm ? result : { status: 'reading', reasons: ['Hold steady'] }, fields);
+      } catch (err) {
+        console.error(err);
+        reasons.textContent = 'The text reader could not start. Close this and try again.';
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  }
+
+  async function readStill(source) {
+    const turn = ++photo;
+    tracker.reset();
+    file.value = '';
+    show({ status: 'reading', reasons: ['Reading the photo'] }, {});
+    try {
+      const canvas = await canvasFromFile(source);
+      if (turn !== photo) return;
+      still.width = canvas.width;
+      still.height = canvas.height;
+      still.getContext('2d').drawImage(canvas, 0, 0);
+      still.hidden = false;
+      drawBoxes([], { k: 1, x: 0, y: 0 });
+      const read = await readFrame(frameFrom(canvas), getRoom().stops);
+      if (!running || turn !== photo) return;
+      learn(read.panel);
+      const view = overlay.getBoundingClientRect();
+      const k = Math.min(view.width / canvas.width, view.height / canvas.height);
+      const result = judge(read.fields);
+      drawBoxes(read.boxes, { k, x: (view.width - canvas.width * k) / 2, y: (view.height - canvas.height * k) / 2 }, result.wrong);
+      if (result.status === 'reading') result.reasons = [read.boxes.length ? `${result.reasons[0]}. Try a closer photo` : 'No ticket found in this photo'];
+      show(result, read.fields);
+      reported = '';
+      report(result, read.fields);
+    } catch (err) {
+      console.error(err);
+      show({ status: 'reading', reasons: ['That photo could not be read. Try another one.'] }, {});
+    }
+  }
+
+  function resume() {
+    photo++;
+    still.hidden = true;
+    tracker.reset();
+    region = null;
+    last = '';
+    drawBoxes([], { k: 1, x: 0, y: 0 });
+    show({ status: 'reading', reasons: [stream ? 'Point the camera at a ticket' : 'Choose a photo of a ticket'] }, {});
+  }
+
+  drawTariffs();
+  warmUp();
+  (async () => {
+    try {
+      const media = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      });
+      if (!running) return media.getTracks().forEach((t) => t.stop());
+      stream = media;
+      video.srcObject = media;
+      await video.play();
+      if (still.hidden) reasons.textContent = 'Point the camera at a ticket';
+      loop();
+    } catch (err) {
+      const why = err?.name === 'NotAllowedError' ? 'Camera access is blocked. Allow it in your settings' : 'No camera is available here';
+      if (running && photo === 0) reasons.textContent = `${why}, or tap “Use photo”.`;
+    }
+  })();
+}

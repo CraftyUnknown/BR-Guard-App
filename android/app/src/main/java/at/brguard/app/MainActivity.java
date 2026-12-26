@@ -1,0 +1,16 @@
+package at.brguard.app;
+
+import android.os.Bundle;
+import android.view.WindowManager;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(OcrPlugin.class);
+        super.onCreate(savedInstanceState);
+        // The timetable stays visible for a whole run.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+}
