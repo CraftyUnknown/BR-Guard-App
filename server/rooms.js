@@ -31,6 +31,8 @@ export class RoomError extends Error {
 const cleanText = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const invalid = (message) => new RoomError('invalid', message);
 
+const PLATFORM = /^\d{1,2}[A-Z]?$/;
+
 function cleanTimetable({ service, stops, next }) {
   if (!SERVICE_TYPES.includes(service)) throw invalid('Choose a service type.');
   if (!Array.isArray(stops) || stops.length < 2 || stops.length > 60) throw invalid('A timetable needs between 2 and 60 stations.');
@@ -38,7 +40,7 @@ function cleanTimetable({ service, stops, next }) {
     const name = cleanText(s?.name, 40);
     if (!name) throw invalid('Every station needs a name.');
     if (!Number.isInteger(s.time) || s.time < 0 || s.time > 1439) throw invalid(`${name} needs a departure time.`);
-    return { name, time: s.time, delay: 0, platform: null };
+    return { name, time: s.time, delay: 0, platform: PLATFORM.test(s.platform ?? '') ? s.platform : null };
   });
   const index = Number.isInteger(next) && next >= 0 && next < cleaned.length ? next : 0;
   return { service, stops: cleaned, next: index };
@@ -124,7 +126,7 @@ export class Rooms {
     }
     for (const s of room.stops) {
       const p = platforms?.[s.name];
-      if (/^\d{1,2}[A-Z]?$/.test(p ?? '')) s.platform = p;
+      if (PLATFORM.test(p ?? '')) s.platform = p;
     }
     const moved = room.cab.station !== station;
     if (moved && room.next !== index) this.#moveTo(room, index);
@@ -277,7 +279,7 @@ export class Rooms {
     let delay = 0;
     for (const s of clean.stops) {
       const old = room.stops.find((o) => o.name === s.name);
-      s.platform = old?.platform ?? null;
+      s.platform ??= old?.platform ?? null;
       delay = old?.delay ?? delay;
       s.delay = delay;
     }

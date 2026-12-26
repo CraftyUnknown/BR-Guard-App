@@ -1,4 +1,4 @@
-import { bestMatch, letters, toSegments } from './text.js';
+import { bestMatch, letters, similarity, toSegments } from './text.js';
 import { parseTime } from './time.js';
 
 export const SERVICE_TYPES = ['Regional', 'Semifast', 'Commuter', 'Intercity', 'Shuttle'];
@@ -17,12 +17,75 @@ const cleanName = (text) =>
     .replace(/^[-' ]+|[-' ]+$/g, '')
     .replace(/^[a-z](?=[A-Z])/, '');
 
+// What the driver's timetable writes below each station: "Stop - P1", "Departed on time", "Passed 1¼ E"
+const STATUS = /^\W{0,2}(stop(?!\s+at\b)|stopped|depart|departed|pass|passed|terminate|terminated)\b/i;
+const PLATFORM = /[-–—]\s*P\s?([0-9OIl|]{1,2}[A-Z]?)(?![A-Za-z0-9])/;
+const middle = (list) => list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)];
+
 /**
- * Reads the in-game Schedule panel. Returns stops top to bottom as
- * { name, time, box }, where time is minutes or null when it could not be read.
+ * Reads the timetable on the driver's screen, where every station has a line below it saying what
+ * the train does there. Returns stops like parseTimetable, or null when it is another picture.
+ */
+function parseDriverTimetable(segments, knownStations) {
+  const lines = segments.flatMap((s) => {
+    const kind = STATUS.exec(s.text)?.[1].toLowerCase();
+    return kind ? [{ ...s, kind }] : [];
+  });
+  if (lines.filter((l) => !l.kind.startsWith('terminate')).length < 2) return null;
+  const h = middle(lines.map((l) => l.h));
+  const x = middle(lines.map((l) => l.x0));
+  const status = lines.filter((l) => Math.abs(l.x0 - x) < h * 1.5);
+
+  const rows = status.map((l) => {
+    const above = (from, to) => (s) => l.cy - s.cy > h * from && l.cy - s.cy < h * to;
+    const nearest = (list) => list.sort((a, b) => b.cy - a.cy)[0];
+    const time = nearest(
+      segments
+        .filter((s) => s.x0 > x + h * 6 && above(-0.3, 1.8)(s))
+        .map((s) => ({ ...s, time: parseTime(TIME.exec(s.text)?.[1]) }))
+        .filter((s) => s.time !== null),
+    );
+    const name = nearest(
+      segments
+        .filter((s) => !STATUS.test(s.text) && s.x0 < x + h * 3 && s.x1 > x && above(0.6, 2.2)(s))
+        .map((s) => ({ ...s, name: cleanName(s.text) }))
+        .filter((s) => letters(s.name).length >= 3),
+    );
+    const platform = PLATFORM.exec(l.text)?.[1].replace(/[Il|]/g, '1').replace(/O/g, '0') ?? null;
+    return { kind: l.kind, name: name ? (bestMatch(name.name, knownStations, 0.8) ?? name.name) : null, time: time?.time ?? null, platform, box: name ?? time ?? l };
+  });
+  if (rows.filter((r) => r.name && r.time !== null).length < 2) return null;
+
+  const stops = [];
+  for (const row of rows) {
+    // A longer stop has one line for the arrival and one for the departure. The arrival's name is
+    // crossed out and may be unreadable.
+    const arrival = stops.at(-1);
+    if (arrival && /^stop/.test(arrival.kind) && /^depart/.test(row.kind) && (!arrival.name || !row.name || similarity(arrival.name, row.name) > 0.6)) {
+      stops[stops.length - 1] = { ...row, name: row.name ?? arrival.name, time: row.time ?? arrival.time, platform: row.platform ?? arrival.platform };
+    } else stops.push(row);
+  }
+  return stops
+    .filter((s) => !s.kind.startsWith('pass') && (s.name || s.time !== null))
+    .map(({ kind, name, time, platform, box }) => ({
+      name: name ?? '',
+      time,
+      platform,
+      left: kind === 'departed',
+      box: { x0: box.x0, y0: box.y0, x1: box.x1, y1: box.y1 },
+    }));
+}
+
+/**
+ * Reads the in-game Schedule panel or the timetable on the driver's screen. Returns stops top to
+ * bottom as { name, time, box }, where time is minutes or null when it could not be read. From the
+ * driver's screen they also have a platform (or null) and `left`, true once the train has departed;
+ * stations it only passes are left out.
  */
 export function parseTimetable(words, knownStations = []) {
   const segments = toSegments(words);
+  const driver = parseDriverTimetable(segments, knownStations);
+  if (driver) return driver;
   const times = [];
   const names = [];
   for (const s of segments) {
@@ -81,6 +144,17 @@ export function parseTimetable(words, knownStations = []) {
     }));
 }
 
+/** Fills gaps in one reading of a picture from another reading of the same picture. */
+export function fillGaps(rows, others) {
+  return rows.map((row) => {
+    const same = others.find((o) => (row.time === null ? o.name === row.name : o.time === row.time));
+    if (!same) return row;
+    // Part of a crossed-out name is often lost, so the longer of two matching readings is better.
+    const longer = letters(same.name).startsWith(letters(row.name)) && same.name.length > row.name.length;
+    return { ...row, name: longer ? same.name : row.name, time: row.time ?? same.time, platform: row.platform ?? same.platform };
+  });
+}
+
 /** Adds stops from a further photo (long schedules scroll) without duplicating known ones. */
 export function mergeStops(current, extra) {
   const merged = current.map((s) => ({ ...s }));
@@ -90,7 +164,10 @@ export function mergeStops(current, extra) {
     const name = bestMatch(stop.name, sameTime.map((s) => s.name), 0.8);
     const existing = merged.find((s) => s.name === stop.name) ?? sameTime.find((s) => s.name === name);
     if (!existing) merged.push({ ...stop });
-    else if (existing.time === null) existing.time = stop.time;
+    else {
+      existing.time ??= stop.time;
+      if (stop.platform) existing.platform = stop.platform;
+    }
   }
   if (merged.some((s) => s.time === null)) return merged;
   // Sort by time, treating a gap of more than half a day as running past midnight.

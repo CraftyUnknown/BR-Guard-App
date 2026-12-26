@@ -163,7 +163,7 @@ function draw() {
   const cabParts = () => [
     h(`section.result.${config.follow && cabNote.ok ? 'valid' : 'reading'}`, { role: 'status' }, h('strong', {}, !config.follow ? 'Off' : cabNote.ok ? 'Following' : 'Looking'), h('p', {}, config.follow ? cabNote.text : 'The room is not updated from this screen')),
     h('section', {}, h('h2', {}, 'Driver’s screen'),
-      option('follow', 'Update the room from this screen', 'Reads the next station, delay and platform from the panel at the bottom right of the game. Nothing is clicked.'),
+      option('follow', 'Update the room from this screen', 'Reads the next station, delay and platform from the “Stop at” panel, wherever it is on the screen. Nothing is clicked.'),
       screenPicker()),
     overlayPart(),
   ];
@@ -285,12 +285,15 @@ async function check(phoneStatus = null, manual = false) {
   }
 }
 
-let cabNote = { ok: false, text: 'Looking for the panel at the bottom right of the game' };
+const LOOKING = { ok: false, text: 'Looking for the “Stop at” panel on the game screen' };
+let cabNote = LOOKING;
+let searched = 0;
+let searches = 0;
 let cabArea = null;
 let sent = { key: null, at: 0 };
 const cabTracker = new CabTracker();
 
-/** Reads the driver's panel: once found, only that corner of the screen is looked at. */
+/** Reads the driver's panel: once found, only that part of the screen is looked at. */
 async function followCab() {
   try {
     const { canvas, width, height } = await capture();
@@ -300,19 +303,20 @@ async function followCab() {
     // The panel grows with the screen; its letters are read best at the size of a 1300 px high one.
     const scale = 1300 / height;
     if (cabArea) cab = await look(cabArea, (cabArea.x1 - cabArea.x0) * scale);
-    if (!cab) {
-      // The panel sits in the bottom right corner; the rest of the screen need not be read.
-      const corner = { x0: Math.floor(width * 0.45), y0: Math.floor(height * 0.35), x1: width, y1: height };
-      cab = await look(corner, (corner.x1 - corner.x0) * scale);
+    // It can be anywhere. Reading the whole screen is slow, so that is not done all the time.
+    if (!cab && Date.now() - searched > 3000) {
+      // What is hard to read at one size often works at another.
+      cab = await look({ x0: 0, y0: 0, x1: width, y1: height }, width * scale * (searches++ % 2 ? 1.3 : 1));
+      searched = Date.now();
     }
     if (!room || role !== 'cab') return;
     const { x0, y0, x1, y1, h: line } = cab?.box ?? {};
-    cabArea = cab && {
+    if (cab) cabArea = {
       x0: Math.max(0, Math.floor(x0 - line * 3)), y0: Math.max(0, Math.floor(y0 - line * 2)),
       x1: Math.min(width, Math.ceil(x1 + line * 3)), y1: Math.min(height, Math.ceil(y1 + line * 2)),
     };
     const before = cabNote.text;
-    if (!cab) cabNote = { ok: false, text: 'Looking for the panel at the bottom right of the game' };
+    if (!cab) cabNote = LOOKING;
     else if (!cab.station) cabNote = { ok: false, text: `“${cab.unknown}” is not on this room’s timetable` };
     const reading = cabTracker.add(cab, room.stops);
     if (reading) {

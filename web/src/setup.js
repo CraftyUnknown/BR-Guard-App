@@ -4,9 +4,12 @@ import { formatTime, parseTime } from '../../shared/time.js';
 import { h, store, toast } from './dom.js';
 import { readTimetable, warmUp } from './ocr.js';
 
+// Not on the network map, but on the driver's timetable
+const DEPOTS = ['Bowes Green TMC'];
+
 // Every station of the network map, plus any other name you confirmed, helps the reader with
 // names that are crossed out.
-const knownStations = () => [...new Set([...(store.get('stations') ?? []), ...STATIONS])];
+const knownStations = () => [...new Set([...(store.get('stations') ?? []), ...STATIONS, ...DEPOTS])];
 const remember = (names) => store.set('stations', [...new Set([...names, ...(store.get('stations') ?? [])])].slice(0, 300));
 
 /** Timetable form, used both to create a room and to edit it later. */
@@ -44,9 +47,9 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
       const fresh = !stops.length;
       stops = fresh ? found : mergeStops(stops, found);
       if (fresh) next = Math.max(0, found.findIndex((s) => !s.called));
-      const gaps = stops.filter((s) => s.time === null).length;
+      const gaps = stops.filter((s) => !s.name || s.time === null).length;
       status.className = gaps ? 'status bad' : 'status';
-      status.textContent = gaps ? `Found ${stops.length} stations. ${gaps} still need a time.` : `Found ${stops.length} stations. Check them before you continue.`;
+      status.textContent = gaps ? `Found ${stops.length} stations. ${gaps} still need a name or time.` : `Found ${stops.length} stations. Check them before you continue.`;
       review.hidden = false;
       draw();
     } catch (err) {
@@ -93,7 +96,7 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
   return h('form.setup', {
       onsubmit: (e) => {
         e.preventDefault();
-        const clean = stops.map((s) => ({ name: s.name.trim(), time: s.time }));
+        const clean = stops.map((s) => ({ name: s.name.trim(), time: s.time, platform: s.platform ?? null }));
         const bad = clean.find((s) => !s.name || s.time === null);
         if (clean.length < 2) return toast('Add at least two stations first.', 'bad');
         if (bad) return toast(bad.name ? `${bad.name} needs a departure time.` : 'Every station needs a name.', 'bad');
@@ -104,7 +107,7 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
     h('header', {}, h('button.quiet', { type: 'button', onclick: onCancel }, 'Back'), h('h1', {}, heading)),
     h('section', {},
       h('h2', {}, 'Timetable'),
-      h('p.hint', {}, 'Open Schedule in the game, then photograph the screen or choose a screenshot. Long timetables: add a second picture after scrolling.'),
+      h('p.hint', {}, 'Open Schedule in the game, or the timetable on the driver’s screen, then photograph it or choose a screenshot. Long timetables: add a second picture after scrolling.'),
       h('div.actions', {}, picker('Take a picture', 'environment', '.primary'), picker('Choose a screenshot')),
       status,
       byHand,

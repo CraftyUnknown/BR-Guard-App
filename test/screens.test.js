@@ -6,7 +6,8 @@ import { mergePasses } from '../shared/ocr-image.js';
 import { readFrame } from '../shared/scan.js';
 import { validateTicket } from '../shared/ticket.js';
 import { formatTime } from '../shared/time.js';
-import { parseTimetable } from '../shared/timetable.js';
+import { STATIONS as KNOWN } from '../shared/network.js';
+import { fillGaps, parseTimetable } from '../shared/timetable.js';
 
 const STATIONS = ['Cuffley', 'Norrington', 'Freston Junction', 'Leaton', 'Belmond Green', 'Avonhill Silverton'];
 const stops = STATIONS.map((name) => ({ name }));
@@ -42,6 +43,22 @@ test('schedule panel: every station and time', () => {
   const words = mergePasses(load(1).reads.map((r) => r.words));
   const rows = parseTimetable(words, STATIONS).map((s) => `${formatTime(s.time)} ${s.name}`);
   assert.deepEqual(rows, ['16:41 Cuffley', '16:47 Norrington', '16:56 Freston Junction', '17:00 Leaton', '17:10 Belmond Green', '17:19 Avonhill Silverton']);
+});
+
+test('driver’s timetable: arrivals, passed stations, half minutes and platforms', () => {
+  const words = JSON.parse(readFileSync(new URL('./fixtures/driver-timetable.json', import.meta.url)));
+  const rows = parseTimetable(words, [...KNOWN, 'Bowes Green TMC']);
+  assert.deepEqual(rows.map((s) => `${formatTime(s.time)} ${s.name} ${s.platform ?? '-'}`), [
+    '21:25 Bowes Green TMC -', '21:30 Hawley 6', '21:33 Fleetwood 1', '21:35 Rowton 1', '21:38 Belmond Green 1', '21:41 Bawtry Road 1', '21:44 Leaton 6',
+    '21:47 Henley Park 1', '21:51 Fortis Green 4', '21:53 Beckford 2', '21:55 Langstead 2', '21:58 Mereford 2', '22:01 Fairholt 1',
+  ]);
+  assert.deepEqual(rows.filter((s) => s.left).map((s) => s.name), ['Bowes Green TMC']);
+});
+
+test('two looks at one picture complete each other', () => {
+  const a = [{ name: 'Bowes', time: 1285, platform: null }, { name: 'Hawley', time: 1290, platform: '6' }, { name: 'Leaton', time: null, platform: '6' }];
+  const b = [{ name: 'Bowes Green TMC', time: 1285, platform: '2' }, { name: 'Ha', time: 1290, platform: null }, { name: 'Leaton', time: 1304, platform: null }];
+  assert.deepEqual(fillGaps(a, b), [{ name: 'Bowes Green TMC', time: 1285, platform: '2' }, a[1], { name: 'Leaton', time: 1304, platform: '6' }]);
 });
 
 for (const [how, quick] of [['quick', true], ['slow', false]]) {
