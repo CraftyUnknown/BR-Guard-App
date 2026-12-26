@@ -79,10 +79,15 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
   const broadcast = (room) => {
     const state = rooms.view(room);
     for (const ws of Object.values(room.online)) if (ws) send(ws, { t: 'state', room: state });
+    if (room.passengers.size) {
+      const seen = rooms.view(room, 'passenger');
+      for (const ws of room.passengers) send(ws, { t: 'state', room: seen });
+    }
   };
   const leave = (ws) => {
     const { room, role } = ws.seat ?? {};
     ws.seat = null;
+    room?.passengers.delete(ws);
     if (room && room.online[role] === ws) {
       room.online[role] = null;
       broadcast(room);
@@ -91,6 +96,12 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
 
   const seat = (ws, room, role, token) => {
     leave(ws);
+    if (role === 'passenger') {
+      room.passengers.add(ws);
+      ws.seat = { room, role };
+      send(ws, { t: 'joined', code: room.code, role });
+      return send(ws, { t: 'state', room: rooms.view(room, role) });
+    }
     const old = room.online[role];
     room.online[role] = ws;
     ws.seat = { room, role };
@@ -107,6 +118,7 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
 
   /** Messages between a phone and its linked computer. Returns true when handled. */
   const computerAction = ({ room, role }, action) => {
+    if (role === 'passenger') return false;
     const mine = COMPUTER_OF[role];
     const computer = room.online[mine];
     if (mine && action?.type === 'link') {

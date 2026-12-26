@@ -13,10 +13,10 @@ export function h(tag, props = {}, ...children) {
   return el;
 }
 
-export function toast(text, kind = 'info') {
+export function toast(text, kind = 'info', ms = 4000) {
   const el = h(`div.toast.${kind}`, {}, text);
   document.getElementById('toasts').append(el);
-  setTimeout(() => el.remove(), 4000);
+  setTimeout(() => el.remove(), ms);
 }
 
 /** Opens a modal; build(close) returns its content. */
