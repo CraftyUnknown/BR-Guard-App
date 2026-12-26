@@ -158,7 +158,7 @@ function draw() {
     h('div.desk', {},
       h('header', {},
         h('div', {}, h('strong', {}, `Linked to room ${room.code} as ${role === 'cab' ? 'driver' : 'guard'}`),
-          h('span', {}, next ? `Next: ${formatTime(next.time + next.delay + zoneShift(room.clockOffset))} ${next.name}${next.platform ? `, platform ${next.platform}` : ''}. ${describeDelay(next.delay)}` : 'All stations called at')),
+          h('span', {}, next ? `Next: ${formatTime(next.time + next.delay + zoneShift(room.clockOffset))} ${next.name}${next.platform ? `, platform ${next.platform}` : ''}. ${describeDelay(next.delay)}` : 'Train terminated')),
         h('button.quiet', { onclick: () => { connection.close(); store.set('desktop-seat', null); stopClicking(); room = null; pair(); } }, 'Unlink')),
       online ? null : h('p.banner.bad', {}, 'Connection lost. Reconnecting'),
       ...(role === 'cab' ? cabParts() : guardParts())),

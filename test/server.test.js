@@ -153,7 +153,8 @@ test('stations are skipped once their minute is over, unless switched off or hel
   let s = await next();
   assert.deepEqual([s.next, s.skipped], [2, true]);
   at('17:30');
-  assert.equal((await next()).next, 2, 'the last station stays');
+  s = await next();
+  assert.deepEqual([s.next, s.terminated], [3, true], 'terminated after the last station');
   guard.act({ type: 'next', stop: 1 });
   await driver.until((m) => m.room?.next === 1);
   at('17:31');
@@ -222,4 +223,40 @@ test('a room can run a shuttle service', async () => {
   const c = await client();
   c.send({ t: 'create', role: 'guard', timetable: { ...timetable, service: 'Shuttle' } });
   assert.equal((await c.until((m) => m.t === 'state')).room.service, 'Shuttle');
+});
+
+test('after the last station a new timetable starts afresh for everyone', async () => {
+  const { guard, driver, code } = await pair();
+  const watcher = await client();
+  watcher.send({ t: 'join', role: 'passenger', code });
+  await watcher.until((m) => m.t === 'state');
+  guard.act({ type: 'delay', minutes: 5, stop: 0 });
+  guard.act({ type: 'message', text: 'private' });
+  guard.act({ type: 'terminate' });
+  assert.ok((await driver.until((m) => m.room?.terminated)).room);
+  // The way back calls at the same stations: their old delays must not return.
+  driver.act({ type: 'timetable', service: 'Shuttle', next: 0, stops: [...timetable.stops].reverse().map((s, i) => ({ name: s.name, time: 1100 + i })) });
+  const s = (await guard.until((m) => m.room?.service === 'Shuttle')).room;
+  assert.deepEqual([s.next, s.terminated, s.version, s.stops.map((x) => x.delay)], [0, false, 2, [0, 0, 0]]);
+  assert.deepEqual(s.alerts.map((a) => alertText(a, 0)), ['Timetable updated - Departure 18:20']);
+  const seen = (await watcher.until((m) => m.room?.service === 'Shuttle')).room;
+  assert.deepEqual([seen.version, seen.alerts], [2, []]);
+});
+
+test('passengers watch without taking a seat or changing anything', async () => {
+  const { guard, code } = await pair();
+  const [a, b] = [await client(), await client()];
+  for (const p of [a, b]) {
+    p.send({ t: 'join', role: 'passenger', code });
+    assert.equal((await p.until((m) => m.t === 'joined')).token, undefined);
+    await p.until((m) => m.t === 'state');
+  }
+  for (const action of [{ type: 'delay', minutes: 5, stop: 0 }, { type: 'next', stop: 2 }, { type: 'timetable', ...timetable }, { type: 'terminate' }, { type: 'autoNext', on: false }, { type: 'clock', time: 5 }, { type: 'auto', on: true }, { type: 'link', code: 'X' }, { type: 'unlink' }, { type: 'signal' }, { type: 'cab' }]) {
+    a.act(action);
+    assert.equal((await a.until((m) => m.t === 'error')).code, 'forbidden', action.type);
+  }
+  guard.act({ type: 'message', text: 'not for passengers' });
+  assert.deepEqual((await b.until((m) => m.t === 'state')).room.alerts, []);
+  a.send({ t: 'create', role: 'passenger', timetable });
+  assert.equal((await a.until((m) => m.t === 'error')).code, 'invalid');
 });

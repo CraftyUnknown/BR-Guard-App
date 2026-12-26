@@ -6,6 +6,7 @@ A companion for **British Railway** on Roblox. One person is the **guard**, one 
 | --- | --- |
 | **Guard** | Send "Depart" and messages to the driver, set delays, check tickets with the camera |
 | **Driver** | See the next stations, times, delays and platforms, and get the guard's messages as flashing popups |
+| **Passenger** | Follow the train live, without being able to change anything |
 | **On your PC** | Let the desktop app check tickets, send "Depart" when you press a key, or read the driver's screen |
 
 It works on the website and in the Android app. The desktop app is an optional extra. Download both with the buttons on the website's start screen.
@@ -13,10 +14,11 @@ It works on the website and in the Android app. The desktop app is an optional e
 ## Playing together
 
 1. **Create a room:** choose your role, photograph the game's Schedule panel (or pick a screenshot), check the stations and choose the service type.
-2. **Share the room code** with your partner, who joins in the other role.
+2. **Share the room code** with your partner, who joins in the other role. Others can join as passengers.
 3. **Tap a station** to add a delay, send "Depart", or set it as the next stop. A delay counts from that station on, never for earlier ones, and shows in orange.
 4. **Check tickets** opens the camera. Recognised fields get red boxes, and the result shows below.
 5. **Link PC** connects the desktop app: scan the code it shows. Guard and driver can each link their own computer.
+6. **At the last station**, the driver (or the guard if there is no driver) is asked to scan the next train's timetable. It then updates for everyone.
 
 ## Server
 

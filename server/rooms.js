@@ -7,6 +7,7 @@ export const ROLES = ['guard', 'driver'];
 /** Each of them can link one computer: the guard's checks tickets, the driver's reads the cab screen. */
 export const COMPUTER_OF = { guard: 'desktop', driver: 'cab' };
 const COMPUTERS = Object.values(COMPUTER_OF);
+const MAX_PASSENGERS = 100;
 const CAB_FRESH = 60_000;
 /** Guards often signal twice; the second one must not depart the following station. */
 const SIGNAL_GAP = 30_000;
@@ -49,16 +50,21 @@ export class Rooms {
     let code;
     do code = Array.from({ length: 5 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
     while (this.rooms.has(code));
-    const room = { code, ...clean, autoNext: true, clockOffset: 0, skipped: false, held: null, computerAuto: {}, cab: { at: 0, station: null, delay: null }, alerts: [], nextAlertId: 1, tokens: {}, online: {}, touched: this.now() };
+    const room = { code, ...clean, autoNext: true, clockOffset: 0, skipped: false, held: null, computerAuto: {}, cab: { at: 0, station: null, delay: null }, alerts: [], nextAlertId: 1, tokens: {}, version: 1, online: {}, passengers: new Set(), touched: this.now() };
     this.rooms.set(code, room);
     return { room, token: this.#seat(room, role) };
   }
 
   /** A role is held by one person; it can be taken over only while they are disconnected. */
   join(code, role, token) {
-    if (!ROLES.includes(role) && !COMPUTERS.includes(role)) throw invalid('Choose guard or driver.');
+    if (![...ROLES, ...COMPUTERS, 'passenger'].includes(role)) throw invalid('Choose guard, driver or passenger.');
     const room = this.rooms.get(cleanText(code, 10).toUpperCase());
     if (!room) throw new RoomError('no_room', 'No room has that code. Check it and try again.');
+    if (role === 'passenger') {
+      // Passengers only watch, so any number may join and they need no token.
+      if (room.passengers.size >= MAX_PASSENGERS) throw new RoomError('taken', 'This train is full.');
+      return { room };
+    }
     room.touched = this.now();
     if (token && room.tokens[role] === token) return { room, token };
     if (COMPUTERS.includes(role)) throw new RoomError('unlinked', 'This computer is no longer linked. Scan the code again.');
@@ -116,7 +122,7 @@ export class Rooms {
       // The clock moved on by itself. The train is at whichever departure is closer to now.
       const clock = ukMinutes(this.now()) + room.clockOffset;
       const away = (s) => Math.abs(((((clock - s.time - s.delay + 720) % 1440) + 1440) % 1440) - 720);
-      if (away(room.stops[index - 1]) <= away(room.stops[index])) index--;
+      if (index === room.stops.length || away(room.stops[index - 1]) <= away(room.stops[index])) index--;
     }
     const s = room.stops[index];
     if (!s || index === room.stops.length - 1) return 'Signal heard, but this is the last station';
@@ -130,6 +136,7 @@ export class Rooms {
   }
 
   act(room, role, action) {
+    if (role === 'passenger') throw new RoomError('forbidden', 'Passengers can only watch.');
     room.touched = this.now();
     if (!ROLES.includes(role)) throw new RoomError('forbidden', 'A linked computer cannot change the room.');
     const guardOnly = () => {
@@ -185,7 +192,10 @@ export class Rooms {
       }
       case 'timetable':
         this.#replaceTimetable(room, cleanTimetable(action));
-        this.#alert(room, role, 'timetable', 'Timetable updated');
+        this.#alert(room, role, 'timetable', 'Timetable updated - Departure {time}', { time: room.stops[room.next].time + room.stops[room.next].delay });
+        return;
+      case 'terminate':
+        this.#moveTo(room, room.stops.length);
         return;
       case 'ack': {
         const alert = room.alerts.find((a) => a.id === action.id && a.from !== role);
@@ -205,6 +215,14 @@ export class Rooms {
 
   /** Keeps the delays already set when names, times or stops are corrected. */
   #replaceTimetable(room, clean) {
+    room.version++;
+    if (room.next >= room.stops.length) {
+      // The last train has terminated, so this is a new one: nothing carries over.
+      Object.assign(room, { service: clean.service, stops: clean.stops, alerts: [], departed: 0 });
+      Object.assign(room.cab, { station: null, delay: null });
+      this.#moveTo(room, clean.next);
+      return;
+    }
     let delay = 0;
     for (const s of clean.stops) {
       const old = room.stops.find((o) => o.name === s.name);
@@ -226,13 +244,14 @@ export class Rooms {
   tick() {
     const changed = [];
     for (const room of this.rooms.values()) {
-      if (!room.autoNext || room.held === room.next || (!room.online.guard && !room.online.driver)) continue;
-      // The driver's own screen knows better than the clock.
-      if (this.#cabFresh(room)) continue;
+      if (!room.autoNext || room.held === room.next || (!room.online.guard && !room.online.driver && !room.passengers.size)) continue;
+      const last = room.stops.length - 1;
+      // The driver's own screen knows better than the clock, but it does not show the end.
+      if (this.#cabFresh(room) && room.next !== last) continue;
       const clock = ukMinutes(this.now()) + room.clockOffset;
       const start = room.next;
-      // The last station stays: there is nothing after it to move on to.
-      while (room.next < room.stops.length - 1 && isOver(room.stops[room.next], clock)) room.next++;
+      // Past the last station the train has terminated.
+      while (room.next <= last && isOver(room.stops[room.next], clock)) room.next++;
       if (room.next === start) continue;
       room.skipped = true;
       changed.push(room);
@@ -247,10 +266,13 @@ export class Rooms {
     room.alerts = room.alerts.slice(-30);
   }
 
-  view(room) {
-    const { code, service, stops, next, alerts, autoNext, clockOffset, skipped } = room;
+  /** Passengers do not get the messages between guard and driver. */
+  view(room, role) {
+    const { code, service, stops, next, autoNext, clockOffset, skipped, version } = room;
+    const alerts = role === 'passenger' ? [] : room.alerts;
     return {
-      code, service, stops, next, alerts, autoNext, clockOffset, skipped,
+      code, service, stops, next, alerts, autoNext, clockOffset, skipped, version,
+      terminated: next >= stops.length,
       online: { guard: !!room.online.guard, driver: !!room.online.driver },
       ...Object.fromEntries(COMPUTERS.map((c) => [c, { linked: !!room.tokens[c], online: !!room.online[c], auto: !!room.computerAuto[c] }])),
       followingCab: this.#cabFresh(room),
@@ -264,14 +286,14 @@ export class Rooms {
   }
 
   toJSON() {
-    return [...this.rooms.values()].map(({ online, ...room }) => room);
+    return [...this.rooms.values()].map(({ online, passengers, ...room }) => room);
   }
 
   load(list) {
     for (const { delay = 0, ...room } of list) {
       // Rooms saved by an older version had one delay for the whole train.
       const stops = room.stops.map((s) => ({ platform: null, delay, ...s }));
-      this.rooms.set(room.code, { autoNext: true, clockOffset: 0, skipped: false, held: null, computerAuto: {}, cab: { at: 0, station: null, delay: null }, ...room, stops, online: {} });
+      this.rooms.set(room.code, { autoNext: true, clockOffset: 0, skipped: false, held: null, version: 1, computerAuto: {}, cab: { at: 0, station: null, delay: null }, ...room, stops, online: {}, passengers: new Set() });
     }
   }
 }

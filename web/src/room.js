@@ -6,11 +6,12 @@ import { openScanner } from './scanner.js';
 let showPassed = false;
 let currentRoom = null;
 
-export function roomScreen({ room, role, online, act, onEdit, onLeave }) {
+export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, onLeave }) {
   const { stops, next } = room;
   const shift = zoneShift(room.clockOffset);
   const show = (minutes) => formatTime(minutes + shift);
   const guard = role === 'guard';
+  const passenger = role === 'passenger';
   const other = guard ? 'driver' : 'guard';
   const computer = guard ? room.desktop : room.cab;
   const upcoming = stops[next];
@@ -22,7 +23,7 @@ export function roomScreen({ room, role, online, act, onEdit, onLeave }) {
     const passed = i < next;
     const until = i === next ? h('small.until', {}, untilStop(s, gameMinutes(room))) : null;
     return h(`li.stop${i === next ? '.next' : ''}${passed ? '.passed' : ''}`, {},
-      h('button', { onclick: () => stationDialog({ room, index: i, guard, act }) },
+      h(passenger ? 'div.row' : 'button.row', { onclick: passenger ? null : () => stationDialog({ room, index: i, guard, act }) },
         h('span.times', {},
           s.delay ? h('span.new', {}, until, show(s.time + s.delay)) : null,
           h(`span${s.delay ? '.old' : ''}`, {}, s.delay ? null : until, show(s.time)),
@@ -39,29 +40,57 @@ export function roomScreen({ room, role, online, act, onEdit, onLeave }) {
     h('header.room-bar', {},
       h('button.code', { onclick: () => share(room.code), 'aria-label': `Room code ${room.code}. Share` }, h('small', {}, 'Room'), room.code),
       h('div.service', {}, h('strong', {}, room.service), h('span', {}, `to ${stops.at(-1).name}`)),
-      h('button.quiet.clock', { onclick: () => clockDialog(room, act), title: 'Change the game time' }, ...clockParts(room)),
+      passenger ? h('div.clock', {}, ...clockParts(room)) : h('button.quiet.clock', { onclick: () => clockDialog(room, act), title: 'Change the game time' }, ...clockParts(room)),
       h(`p.delay${delay || laterStop ? '.late' : ''}`, {}, delay || !laterStop ? describeDelay(delay) : `${describeDelay(laterStop.delay)} from ${laterStop.name}`),
-      h('div.bar-actions', {}, h('button.quiet', { onclick: () => computerDialog(room, act, guard) }, computer.linked ? computerLabel(computer) : 'Link PC'), h('button.quiet', { onclick: onEdit }, 'Edit'), h('button.quiet', { onclick: onLeave }, 'Leave')),
+      h('div.bar-actions', {}, passenger ? null : h('button.quiet', { onclick: () => computerDialog(room, act, guard) }, computer.linked ? computerLabel(computer) : 'Link PC'), passenger ? null : h('button.quiet', { onclick: onEdit }, 'Edit'), h('button.quiet', { onclick: onLeave }, 'Leave')),
     ),
     !online ? h('p.banner.bad', { role: 'status' }, 'Connection lost. Reconnecting') :
+      passenger ? (!room.online.guard && !room.online.driver ? h('p.banner', { role: 'status' }, 'Guard and driver are not connected.') : null) :
       !room.online[other] ? h('p.banner', { role: 'status' }, guard ? 'The driver is not connected. Alerts will wait for them.' : `Waiting for the guard. Share room code ${room.code}.`) : null,
     h('div.line-tools', {},
-      h('label.auto-next', {},
+      passenger ? null : h('label.auto-next', {},
         h('input', { type: 'checkbox', checked: room.autoNext, onchange: (e) => act({ type: 'autoNext', on: e.target.checked }) || (e.target.checked = room.autoNext) }),
         'Skip to next station by time'),
       room.followingCab ? h('span.following', {}, 'Following the driver’s screen') : null,
       next > 0 ? h('button.quiet.passed-toggle', { onclick: (e) => { showPassed = !showPassed; e.target.closest('.room').querySelector('.line').classList.toggle('show-passed', showPassed); e.target.textContent = passedLabel(next); } }, passedLabel(next)) : null,
     ),
-    h(`ol.line${showPassed ? '.show-passed' : ''}`, {}, ...stops.map(row), upcoming ? null : h('li.done', {}, 'All stations called at')),
+    h(`ol.line${showPassed ? '.show-passed' : ''}`, {}, ...stops.map(row), upcoming ? null : h('li.done', {}, h('p', {}, 'Train terminated'), passenger ? h('p.hint', {}, 'Waiting for the next timetable.') : h('button.primary', { onclick: onNewTimetable }, 'Scan new timetable'))),
     guard ? h('footer.guard-bar', {},
       lastSent ? h('p.last-sent', {}, h('span', {}, alertText(lastSent, shift)), h(`b${lastSent.seen ? '.seen' : ''}`, {}, lastSent.seen ? 'Seen by driver' : 'Not seen yet')) : null,
       h('div.guard-actions', {},
+        next === stops.length - 1 ? h('button.primary.depart', { onclick: () => act({ type: 'terminate' }) }, `${upcoming.name} - Train terminated`) :
         upcoming ? h('button.primary.depart', { onclick: () => act({ type: 'depart', stop: next }) }, `${show(upcoming.time + delay)} ${upcoming.name} - Depart`) : null,
         h('button', { onclick: () => messageDialog(act) }, 'Message driver'),
         h('button', { onclick: () => openScanner(() => currentRoom, act) }, 'Check tickets'),
       ),
     ) : null,
   );
+}
+
+let ended = null; // the open popup
+let dismissed = false;
+
+/** Asks the driver, or the guard while there is no driver, for the next train's timetable. */
+export function askForTimetable({ room, role, onNewTimetable }) {
+  const wanted = !!room?.terminated && (role === 'driver' || (role === 'guard' && !room.online.driver));
+  if (!room?.terminated) dismissed = false;
+  if (!wanted) {
+    ended?.close();
+    return;
+  }
+  // The guard's flashing alerts go first; this follows once they are seen.
+  if (ended || dismissed || document.querySelector('.alert')) return;
+  ended = openDialog((close) => [
+    h('h2', {}, 'Train terminated'),
+    h('p', {}, 'Scan the timetable of your next train. It is then updated for everyone in the room.'),
+    h('div.stack', {},
+      h('button.primary', { onclick: () => { close(); onNewTimetable(); } }, 'Scan new timetable'),
+      h('button.quiet', { onclick: close }, 'Not now')),
+  ], 'sheet');
+  ended.addEventListener('close', () => {
+    ended = null;
+    dismissed = !document.querySelector('.alert');
+  });
 }
 
 const computerLabel = (d) => (!d.online ? 'PC offline' : d.auto ? 'PC: auto' : 'PC linked');
@@ -143,6 +172,7 @@ function stationDialog({ index, room, guard, act }) {
       h('form.custom', { onsubmit: (e) => { e.preventDefault(); add(Math.round(custom.valueAsNumber)); custom.value = ''; } }, custom, h('button', {}, 'Add custom')),
       h('div.stack', {},
         h('button.quiet', { type: 'button', onclick: () => act({ type: 'delay', minutes: 0, reset: true, stop: index }) }, 'Reset to on time from here'),
+        index === room.stops.length - 1 ? h('button.primary', { type: 'button', onclick: () => { act({ type: 'terminate' }); close(); } }, 'Train has terminated') :
         guard ? h('button.primary', { type: 'button', onclick: () => { act({ type: 'depart', stop: index }); close(); } }, 'Send “Depart” to driver') : null,
         h('button', { type: 'button', onclick: () => { act({ type: 'next', stop: index }); close(); } }, 'Set as next station'),
         h('button.quiet', { type: 'button', onclick: close }, 'Close'),
