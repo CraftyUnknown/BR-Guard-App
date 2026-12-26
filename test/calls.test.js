@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Rooms } from '../server/rooms.js';
 import { callsOnly, isBehind, lastCall, nextCall } from '../shared/calls.js';
+import { describePast } from '../shared/time.js';
 import { trainPosition } from '../shared/network.js';
 import { followRoom, newShift } from '../shared/shift.js';
 import { judgeSold } from '../shared/sold.js';
@@ -92,4 +93,26 @@ test('an added station does not count others twice', () => {
   followRoom(shift, state(stops, 0), state(stops, 2));
   followRoom(shift, state(stops, 2), state([{ name: 'Beckford', time: 1330 }, ...stops], 3));
   assert.deepEqual(Object.keys(shift.stops), ['A:1:Fortis Green', 'A:1:Beckford']);
+});
+
+test('passed stations keep their delay', () => {
+  const { rooms, room } = open('22:13');
+  const report = (station, delay, standing) => rooms.syncCab(room, { station, delay, standing, platforms: {} });
+  const went = (name) => { const s = room.stops.find((x) => x.name === name); return [s.arrived ?? s.delay, s.delay, describePast(s)]; };
+  report('Fortis Green', 2, false);
+  report('Fortis Green', 0, true); // "Expt." is gone, the departure is still to come
+  report('Fortis Green', 1, true);
+  report('Leaton', 0, false);
+  assert.deepEqual(went('Fortis Green'), [2, 1, 'Arrived 2 min late, left 1 min late']);
+  report('Leaton', 3, false);
+  report('Leaton', 0, true);
+  report('Belmond Green', 0, false);
+  assert.deepEqual(went('Leaton'), [3, 0, 'Arrived 3 min late, left on time']);
+  assert.deepEqual(went('Fortis Green'), [2, 1, 'Arrived 2 min late, left 1 min late']);
+  // Correcting the name of a passed station keeps it too.
+  const list = room.stops.map(({ name, time, pass }) => ({ name: name === 'Leaton' ? 'Leaton West' : name, time, pass }));
+  rooms.act(room, 'guard', { type: 'timetable', service: room.service, stops: list, next: room.next });
+  assert.deepEqual(went('Leaton West').slice(0, 2), [3, 0]);
+  assert.equal(describePast({ delay: 0 }), '');
+  assert.equal(describePast({ delay: 5 }), '5 min late');
 });

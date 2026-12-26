@@ -1,5 +1,5 @@
 import { isBehind } from '../../shared/calls.js';
-import { alertText, describeDelay, formatTime, parseTime, ukMinutes, untilStop, zoneShift } from '../../shared/time.js';
+import { alertText, describeDelay, describePast, formatTime, parseTime, ukMinutes, untilStop, zoneShift } from '../../shared/time.js';
 import { REPLIES } from './alerts.js';
 import { h, openDialog, toast } from './dom.js';
 import { openLinkDialog } from './link.js';
@@ -38,7 +38,7 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
           h(`span${s.delay ? '.old' : ''}`, {}, s.delay ? null : until, show(s.time)),
         ),
         h('span.dot', { 'aria-hidden': 'true' }),
-        h('span.name', {}, h('span', {}, s.name, s.platform ? ' ' : null, s.platform ? h('span.platform', { 'aria-label': `Platform ${s.platform}` }, `P${s.platform}`) : null), Number.isInteger(s.arrival) ? h('small.arrives', {}, `Arrives ${show(s.arrival + s.delay)}`) : null, s.pass ? h('small', {}, 'Passes without stopping') : null, i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
+        h('span.name', {}, h('span', {}, s.name, s.platform ? ' ' : null, s.platform ? h('span.platform', { 'aria-label': `Platform ${s.platform}` }, `P${s.platform}`) : null), Number.isInteger(s.arrival) ? h('small.arrives', {}, `${passed ? 'Arrived' : 'Arrives'} ${show(s.arrival + (passed ? s.arrived ?? s.delay : s.delay))}`) : null, passed && describePast(s) && !s.pass ? h('small.went', {}, describePast(s)) : null, s.pass ? h('small', {}, 'Passes without stopping') : null, i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
       ),
     );
   };

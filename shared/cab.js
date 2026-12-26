@@ -110,6 +110,8 @@ export function parseCab(words, stops, known = []) {
     platforms,
     standing,
     ends: main.ends,
+    // Stopped at the platform, while the heading is still about arriving
+    there: main.kind === 'stop' && !main.then && below.some((s) => /^\W*at\s+platform\b/i.test(s.text)),
     arrival: arrives,
     departure,
     times,
@@ -176,6 +178,7 @@ export class CabTracker {
     this.lacks = new Votes(3);
     this.platform = null;
     this.expected = { station: null, standing: false, time: null, missed: 0 };
+    this.reported = { station: null, delay: 0 };
   }
 
   /** Returns the station to add to the timetable once three readings agree on its time. */
@@ -188,7 +191,7 @@ export class CabTracker {
     return time === null ? null : { ...missing, time, platform: this.platform };
   }
 
-  /** Returns { station, delay, platforms, arrival, departure, clock } or null while still unsure. */
+  /** Returns { station, delay, standing, platforms, arrival, departure, clock } or null while still unsure. */
   add(cab, stops) {
     // The clock moves the times of the whole room, so one misread digit must not get through.
     const previous = this.clock;
@@ -211,11 +214,14 @@ export class CabTracker {
     const same = this.expected.station === cab.station && this.expected.standing === cab.standing;
     if (cab.expected !== null || !same || ++this.expected.missed >= 3) this.expected = { station: cab.station, standing: cab.standing, time: cab.expected, missed: 0 };
     const arrives = arrivalBefore(stop.arrival, time) ?? arrivalBefore(cab.arrival, time);
-    const delay = cabDelay({ ...cab, expected: this.expected.time }, time, arrives, cab.ends || stop === stops.at(-1));
+    let delay = cabDelay({ ...cab, expected: this.expected.time }, time, arrives, cab.ends || stop === stops.at(-1));
+    // "Expt." goes away once the train has arrived, but it still arrived that late.
+    if (cab.there && this.expected.time === null && this.reported.station === cab.station) delay = Math.max(delay, this.reported.delay);
     const key = `${cab.station}|${delay}`;
     this.count = key === this.key ? this.count + 1 : 1;
     this.key = key;
     if (this.count < (this.expected.time === null ? 3 : 2)) return null;
-    return { station: cab.station, delay, platforms: cab.platforms, arrival: sameArrival ? arrivalBefore(cab.arrival, time) : null, departure, clock: steady ? cab.clock : null };
+    this.reported = { station: cab.station, delay };
+    return { station: cab.station, delay, standing: cab.standing, platforms: cab.platforms, arrival: sameArrival ? arrivalBefore(cab.arrival, time) : null, departure, clock: steady ? cab.clock : null };
   }
 }

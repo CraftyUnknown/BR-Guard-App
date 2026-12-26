@@ -18,7 +18,7 @@ It works on the website and in the Android app. The desktop app is an optional e
 
 1. **Create a room:** choose your role, photograph the game's Schedule panel or the timetable on the driver's screen (or pick a screenshot), check the stations and choose the service type. Names are compared with the game's stations: clear matches are filled in, and for the rest you get suggestions to tap. Platforms and separate arrival times on the driver's timetable are read too. Stations the train only passes are listed smaller and never become the next station.
 2. **Share the room code:** tap it to show a QR code. Your partner scans it or types the code, and joins in the other role. Others can join as passengers.
-3. **Tap a station** to add a delay, send "Depart", or set it as the next stop. A delay counts from that station on, never for earlier ones, and shows in orange.
+3. **Tap a station** to add a delay, send "Depart", or set it as the next stop. A delay counts from that station on, never for earlier ones, and shows in orange. Passed stations keep theirs, for example "Arrived 2 min late, left on time".
 4. **Check tickets** opens the camera. Recognised fields get red boxes, and the result shows below.
 5. **Menu → Link PC** connects the desktop app: scan the code it shows. Guard and driver can each link their own computer.
 6. **At the last station**, the driver (or the guard if there is no driver) is asked to scan the next train's timetable. It then updates for everyone.

@@ -115,6 +115,7 @@ input[type=radio] { accent-color: var(--yellow); width: 22px; height: 22px; marg
 .times .old { font-size: .5em; font-weight: 500; color: var(--muted); text-decoration: line-through; }
 .name { display: grid; align-content: center; font-size: clamp(1.4rem, 5.2vw, 2.7rem); font-weight: 650; line-height: 1.1; overflow-wrap: anywhere; }
 .name small { font-size: .95rem; font-weight: 500; color: var(--muted); margin-top: .25rem; }
+.name .went { color: var(--orange); }
 .dot { position: relative; align-self: stretch; }
 .dot::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 6px; margin-left: -3px; background: var(--text); }
 .dot::after { content: ""; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--text); }
