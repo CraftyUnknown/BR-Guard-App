@@ -60,7 +60,7 @@ export async function drawTicket({ ticket, url }) {
   c.fillRect(0, 0, PAPER_DOTS, 62);
   c.fillStyle = '#fff';
   y = 14;
-  text('BR Guard train ticket', 34, { weight: 800, align: 'center' });
+  text('Train Ticket', 34, { weight: 800, align: 'center' });
   c.fillStyle = '#000';
   y = 78;
   text(ticket.from, 44, { weight: 800 });
