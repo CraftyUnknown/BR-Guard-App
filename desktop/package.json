@@ -17,6 +17,7 @@
     "files": [
       "main.js",
       "preload.cjs",
+      "overlay-preload.cjs",
       "build/**"
     ],
     "npmRebuild": false,

@@ -15,7 +15,7 @@ import './desktop.css';
 const app = document.getElementById('app');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Clicking is always off after a start; only the harmless choices are remembered.
-const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', follow: true, signal: true, screen: '', ...store.get('desktop') };
+const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', follow: true, signal: true, overlay: false, corner: 'top', screen: '', ...store.get('desktop') };
 Object.assign(config, { accept: false, reject: false, smartcard: false });
 
 let room = null;
@@ -27,7 +27,7 @@ const log = [];
 const panel = { tariffs: {}, seenAt: 0 };
 
 const anyAuto = () => config.accept || config.reject || config.smartcard;
-const remember = () => store.set('desktop', { trigger: config.trigger, follow: config.follow, signal: config.signal, screen: config.screen });
+const remember = () => store.set('desktop', { trigger: config.trigger, follow: config.follow, signal: config.signal, overlay: config.overlay, corner: config.corner, screen: config.screen });
 
 const connection = new Connection({
   joined(seat) {
@@ -74,6 +74,11 @@ function announce() {
   connection.act({ type: 'auto', on: role === 'cab' ? config.follow : anyAuto() });
 }
 
+/** Shows the next station above the game, if switched on. */
+function showOverlay() {
+  window.desktop.overlay(room && config.overlay ? { room, role, online, corner: config.corner, screen: config.screen } : null).catch(console.error);
+}
+
 function stopClicking() {
   Object.assign(config, { accept: false, reject: false, smartcard: false });
   announce();
@@ -94,6 +99,7 @@ function pair() {
 }
 
 async function drawPairing(code) {
+  showOverlay();
   const input = h('input', { value: serverAddress(), placeholder: 'https://your-server.example', spellcheck: false, 'aria-label': 'Server address' });
   const link = code && `${serverAddress()}/?link=${code}`;
   const svg = link && (await QRCode.toString(link, { type: 'svg', margin: 2, errorCorrectionLevel: 'M' }));
@@ -120,6 +126,7 @@ async function drawPairing(code) {
 }
 
 function draw() {
+  showOverlay();
   const next = room.stops[room.next];
   const option = (key, title, text) =>
     h('label.option', {},
@@ -129,12 +136,18 @@ function draw() {
     h('label.option', {}, h('input', { type: 'radio', name: 'trigger', checked: config.trigger === value, onchange: () => { config.trigger = value; remember(); draw(); } }), h('strong', {}, text));
 
   const screenPicker = () =>
-    screens.length > 1 ? h('select', { 'aria-label': 'Screen the game is on', onchange: (e) => { config.screen = e.target.value; remember(); } }, ...screens.map((s) => h('option', { value: s.id, selected: s.id === config.screen }, s.label))) : null;
+    screens.length > 1 ? h('select', { 'aria-label': 'Screen the game is on', onchange: (e) => { config.screen = e.target.value; remember(); showOverlay(); } }, ...screens.map((s) => h('option', { value: s.id, selected: s.id === config.screen }, s.label))) : null;
+
+  const overlayPart = () => h('section', {}, h('h2', {}, 'Overlay'),
+    option('overlay', 'Show the next station above the game', 'Time, delay and new alerts in a small box. Clicks go through to the game. Run Roblox in a window or its normal full screen.'),
+    config.overlay ? h('select', { 'aria-label': 'Place of the overlay', onchange: (e) => { config.corner = e.target.value; remember(); draw(); } },
+      ...[['top', 'Top centre'], ['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left']].map(([v, t]) => h('option', { value: v, selected: v === config.corner }, t))) : null);
 
   const guardParts = () => [
     h(`section.result.${verdict.status}`, { role: 'status' }, h('strong', {}, { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Waiting' }[verdict.status]), h('p', {}, verdict.reasons.join('. '))),
     h('section', {}, h('h2', {}, 'Signal to driver'),
       option('signal', 'Send “Depart” when I press Z or Y', 'Only while Roblox is in front, and not while you type in its chat. No other keys are recorded.')),
+    overlayPart(),
     h('section', {}, h('h2', {}, 'Click for me'),
       option('accept', 'Accept valid tickets', 'Presses “Accept Ticket”'),
       option('reject', 'Reject invalid tickets', 'Clicks the item that is wrong'),
@@ -152,6 +165,7 @@ function draw() {
     h('section', {}, h('h2', {}, 'Driver’s screen'),
       option('follow', 'Update the room from this screen', 'Reads the next station, delay and platform from the panel at the bottom right of the game. Nothing is clicked.'),
       screenPicker()),
+    overlayPart(),
   ];
 
   app.replaceChildren(
@@ -216,6 +230,7 @@ async function look() {
 
 let busy = false;
 let done = { id: null, at: 0, tries: 0 };
+let counted = null;
 
 /** One full check: read, decide, make sure nothing changed, then click. */
 async function check(phoneStatus = null, manual = false) {
@@ -234,6 +249,12 @@ async function check(phoneStatus = null, manual = false) {
     if (JSON.stringify(verdict) !== JSON.stringify(first.result)) {
       verdict = first.result;
       draw();
+    }
+    // Once per ticket, for the statistics on the guard's phone.
+    if (first.result.status !== 'reading' && counted !== first.id) {
+      counted = first.id;
+      const { type, from, to } = first.read.fields;
+      connection.act({ type: 'ticket', ticket: { ...first.result, type, from, to } });
     }
     if (phoneStatus && ['valid', 'invalid'].includes(first.result.status) && first.result.status !== phoneStatus) {
       record(`Phone says ${phoneStatus}, screen reads ${first.result.status}. Left for you`);

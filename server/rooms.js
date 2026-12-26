@@ -7,7 +7,14 @@ export const ROLES = ['guard', 'driver'];
 /** Each of them can link one computer: the guard's checks tickets, the driver's reads the cab screen. */
 export const COMPUTER_OF = { guard: 'desktop', driver: 'cab' };
 const COMPUTERS = Object.values(COMPUTER_OF);
+/** Who an alert is meant for. */
+const OTHER = { guard: 'driver', driver: 'guard' };
+export const REPLIES = ['Ready', 'Wait', 'Problem'];
 const MAX_PASSENGERS = 100;
+const MAX_DISPATCHERS = 10;
+const MAX_QUEUE = 10;
+/** Seconds before departure at which the guard is told. */
+const SOON = 30;
 const CAB_FRESH = 60_000;
 /** Guards often signal twice; the second one must not depart the following station. */
 const SIGNAL_GAP = 30_000;
@@ -41,6 +48,9 @@ export class Rooms {
   constructor(now = Date.now) {
     this.now = now;
     this.rooms = new Map();
+    /** Called with (room, alert) whenever one is raised, and (room, version) when a queued timetable starts. */
+    this.onAlert = null;
+    this.onSwitch = null;
   }
 
   create(role, timetable) {
@@ -50,7 +60,7 @@ export class Rooms {
     let code;
     do code = Array.from({ length: 5 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
     while (this.rooms.has(code));
-    const room = { code, ...clean, autoNext: true, clockOffset: 0, skipped: false, held: null, computerAuto: {}, cab: { at: 0, station: null, delay: null }, alerts: [], nextAlertId: 1, tokens: {}, version: 1, online: {}, passengers: new Set(), touched: this.now() };
+    const room = { code, ...clean, autoNext: true, clockOffset: 0, skipped: false, held: null, computerAuto: {}, cab: { at: 0, station: null, delay: null }, alerts: [], nextAlertId: 1, tokens: {}, version: 1, queue: [], push: {}, online: {}, passengers: new Set(), dispatchers: new Set(), touched: this.now() };
     this.rooms.set(code, room);
     return { room, token: this.#seat(room, role) };
   }
@@ -70,6 +80,22 @@ export class Rooms {
     if (COMPUTERS.includes(role)) throw new RoomError('unlinked', 'This computer is no longer linked. Scan the code again.');
     if (room.online[role]) throw new RoomError('taken', `Someone is already the ${role} in this room.`);
     return { room, token: this.#seat(room, role) };
+  }
+
+  /** A dispatcher follows a train by its room code, like a passenger, but may write to its crew. */
+  watch(code, desk) {
+    const room = this.rooms.get(cleanText(code, 10).toUpperCase());
+    if (!room) return null;
+    if (room.dispatchers.size >= MAX_DISPATCHERS && !room.dispatchers.has(desk)) throw new RoomError('taken', `Too many dispatchers follow room ${room.code}.`);
+    room.dispatchers.add(desk);
+    return room;
+  }
+
+  dispatch(room, value) {
+    const text = cleanText(value, 200);
+    if (!text) throw invalid('Write a message first.');
+    room.touched = this.now();
+    for (const to of ROLES) this.#alert(room, 'dispatcher', 'message', text, { to });
   }
 
   /** Links a computer to the room; replaces the one linked before. */
@@ -132,6 +158,7 @@ export class Rooms {
 
   #seat(room, role) {
     room.tokens[role] = randomBytes(18).toString('base64url');
+    delete room.push[role]; // whoever had this place before gets no more notifications
     return room.tokens[role];
   }
 
@@ -175,6 +202,21 @@ export class Rooms {
         this.#alert(room, role, 'message', text);
         return;
       }
+      case 'reply':
+        if (role !== 'driver') throw new RoomError('forbidden', 'Only the driver can do that.');
+        if (!REPLIES.includes(action.text)) throw invalid('Unknown reply.');
+        // Only the latest answer counts.
+        room.alerts = room.alerts.filter((a) => a.kind !== 'reply');
+        this.#alert(room, role, 'reply', action.text);
+        return;
+      case 'queue':
+        if (room.next >= room.stops.length) return this.act(room, role, { ...action, type: 'timetable' });
+        if (room.queue.length >= MAX_QUEUE) throw invalid(`At most ${MAX_QUEUE} timetables can wait.`);
+        room.queue.push({ id: room.nextAlertId++, ...cleanTimetable(action) });
+        return;
+      case 'unqueue':
+        room.queue = room.queue.filter((q) => q.id !== action.id);
+        return;
       case 'next':
         stop();
         this.#moveTo(room, action.stop);
@@ -195,10 +237,12 @@ export class Rooms {
         this.#alert(room, role, 'timetable', 'Timetable updated - Departure {time}', { time: room.stops[room.next].time + room.stops[room.next].delay });
         return;
       case 'terminate':
+        if (room.next >= room.stops.length) return;
         this.#moveTo(room, room.stops.length);
+        this.#startQueued(room);
         return;
       case 'ack': {
-        const alert = room.alerts.find((a) => a.id === action.id && a.from !== role);
+        const alert = room.alerts.find((a) => a.id === action.id && a.to === role);
         if (alert) alert.seen = true;
         return;
       }
@@ -214,11 +258,18 @@ export class Rooms {
   }
 
   /** Keeps the delays already set when names, times or stops are corrected. */
+  /** After the last station the room goes straight on to the next train, if one is waiting. */
+  #startQueued(room) {
+    if (room.next < room.stops.length || !room.queue.length) return;
+    this.#replaceTimetable(room, room.queue.shift());
+    this.onSwitch?.(room);
+  }
+
   #replaceTimetable(room, clean) {
     room.version++;
     if (room.next >= room.stops.length) {
-      // The last train has terminated, so this is a new one: nothing carries over.
-      Object.assign(room, { service: clean.service, stops: clean.stops, alerts: [], departed: 0 });
+      // The last train has terminated, so this is a new one: only unread messages carry over.
+      Object.assign(room, { service: clean.service, stops: clean.stops, alerts: room.alerts.filter((a) => !a.seen && a.kind === 'message'), departed: 0 });
       Object.assign(room.cab, { station: null, delay: null });
       this.#moveTo(room, clean.next);
       return;
@@ -244,7 +295,7 @@ export class Rooms {
   tick() {
     const changed = [];
     for (const room of this.rooms.values()) {
-      if (!room.autoNext || room.held === room.next || (!room.online.guard && !room.online.driver && !room.passengers.size)) continue;
+      if (!room.autoNext || room.held === room.next || (!room.online.guard && !room.online.driver && !room.passengers.size && !room.dispatchers.size)) continue;
       const last = room.stops.length - 1;
       // The driver's own screen knows better than the clock, but it does not show the end.
       if (this.#cabFresh(room) && room.next !== last) continue;
@@ -254,46 +305,73 @@ export class Rooms {
       while (room.next <= last && isOver(room.stops[room.next], clock)) room.next++;
       if (room.next === start) continue;
       room.skipped = true;
+      this.#startQueued(room);
       changed.push(room);
     }
     return changed;
   }
 
-  #alert(room, from, kind, text, { stop = null, time = null } = {}) {
+  /** Rooms whose next departure is half a minute away. Each departure is returned once. */
+  soon() {
+    const due = [];
+    const second = Math.floor(this.now() / 1000) % 60;
+    const minute = ukMinutes(this.now());
+    for (const room of this.rooms.values()) {
+      const s = room.stops[room.next];
+      if (!s || room.next === room.stops.length - 1) continue;
+      const ahead = ((((s.time + s.delay - minute - room.clockOffset + 720) % 1440) + 1440) % 1440) - 720;
+      const left = ahead * 60 - second;
+      const key = `${room.version}:${room.next}:${s.time + s.delay}`;
+      if (left <= 0 || left > SOON || room.told === key) continue;
+      room.told = key;
+      due.push({ room, stop: s, left });
+    }
+    return due;
+  }
+
+  #alert(room, from, kind, text, { stop = null, time = null, to = OTHER[from] } = {}) {
     // Tapping +1 three times should leave one popup with the latest delay, not three.
     if (kind === 'delay') room.alerts = room.alerts.filter((a) => a.seen || a.kind !== 'delay' || a.from !== from || a.stop !== stop);
-    room.alerts.push({ id: room.nextAlertId++, from, kind, text, stop, time, seen: false });
+    const alert = { id: room.nextAlertId++, from, to, kind, text, stop, time, at: this.now(), seen: false };
+    room.alerts.push(alert);
     room.alerts = room.alerts.slice(-30);
+    this.onAlert?.(room, alert);
   }
 
   /** Passengers do not get the messages between guard and driver. */
   view(room, role) {
-    const { code, service, stops, next, autoNext, clockOffset, skipped, version } = room;
-    const alerts = role === 'passenger' ? [] : room.alerts;
+    const { code, service, stops, next, autoNext, clockOffset, skipped, version, queue } = room;
+    const alerts = role === 'passenger' ? [] : role === 'dispatcher' ? room.alerts.filter((a) => a.from === 'dispatcher' || a.kind === 'reply') : room.alerts;
     return {
-      code, service, stops, next, alerts, autoNext, clockOffset, skipped, version,
+      code, service, stops, next, alerts, autoNext, clockOffset, skipped, version, queue,
       terminated: next >= stops.length,
-      online: { guard: !!room.online.guard, driver: !!room.online.driver },
+      online: { guard: !!room.online.guard, driver: !!room.online.driver, dispatcher: room.dispatchers.size > 0 },
       ...Object.fromEntries(COMPUTERS.map((c) => [c, { linked: !!room.tokens[c], online: !!room.online[c], auto: !!room.computerAuto[c] }])),
       followingCab: this.#cabFresh(room),
     };
   }
 
+  /** Forgets rooms nobody used for a long time and returns them. */
   sweep() {
+    const gone = [];
     for (const [code, room] of this.rooms) {
-      if (!room.online.guard && !room.online.driver && this.now() - room.touched > ROOM_TTL) this.rooms.delete(code);
+      if (room.online.guard || room.online.driver || this.now() - room.touched <= ROOM_TTL) continue;
+      this.rooms.delete(code);
+      gone.push(room);
     }
+    return gone;
   }
 
   toJSON() {
-    return [...this.rooms.values()].map(({ online, passengers, ...room }) => room);
+    return [...this.rooms.values()].map(({ online, passengers, dispatchers, ...room }) => room);
   }
 
   load(list) {
     for (const { delay = 0, ...room } of list) {
       // Rooms saved by an older version had one delay for the whole train.
       const stops = room.stops.map((s) => ({ platform: null, delay, ...s }));
-      this.rooms.set(room.code, { autoNext: true, clockOffset: 0, skipped: false, held: null, version: 1, computerAuto: {}, cab: { at: 0, station: null, delay: null }, ...room, stops, online: {}, passengers: new Set() });
+      const alerts = (room.alerts ?? []).map((a) => ({ to: OTHER[a.from], at: 0, ...a }));
+      this.rooms.set(room.code, { autoNext: true, clockOffset: 0, skipped: false, held: null, version: 1, queue: [], push: {}, computerAuto: {}, cab: { at: 0, station: null, delay: null }, ...room, stops, alerts, online: {}, passengers: new Set(), dispatchers: new Set() });
     }
   }
 }

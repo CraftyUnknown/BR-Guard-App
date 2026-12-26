@@ -64,13 +64,20 @@ export function zoneShift(clockOffset = 0, now = new Date()) {
   return ((((diff + 720) % 1440) + 1440) % 1440) - 720;
 }
 
+/** The same for a device in another place, given as a time zone name. */
+export function shiftFor(zone, clockOffset = 0, now = Date.now()) {
+  const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now).split(':');
+  return +h * 60 + +m - ukMinutes(now) - clockOffset;
+}
+
 /** Alerts carry their time separately so that each device can show its own. */
 export const alertText = (alert, shift) => (alert.time === null || alert.time === undefined ? alert.text : alert.text.replace('{time}', formatTime(alert.time + shift)));
 
-/** "in 4 min", "now" or "2 min ago" for a stop, by the game's clock. */
-export function untilStop(stop, clock) {
+/** "in 4 min", "in 25 s", "now" or "2 min ago" for a stop, by the game's clock. */
+export function untilStop(stop, clock, seconds = 0) {
   const left = ((((stop.time + (stop.delay ?? 0) - clock + 720) % 1440) + 1440) % 1440) - 720;
   if (left === 0) return 'now';
+  if (left === 1 && seconds) return `in ${60 - seconds} s`;
   const size = Math.abs(left) < 60 ? `${Math.abs(left)} min` : `${Math.floor(Math.abs(left) / 60)} h ${Math.abs(left) % 60} min`;
   return left > 0 ? `in ${size}` : `${size} ago`;
 }

@@ -64,7 +64,7 @@ export class Connection {
         return;
       }
       this.handlers.offline();
-      if (!this.seat && this.retry >= 2) {
+      if (!this.seat && !this.accepted && this.retry >= 2) {
         this.closed = true;
         this.handlers.error({ code: 'unreachable', message: 'The server cannot be reached. Check your connection.' });
         return;
@@ -73,23 +73,40 @@ export class Connection {
     };
     clearInterval(this.pinger);
     // A phone that slept can hold a dead socket: notice silence and reconnect.
+    // In the background this may run only once a minute, so only an unanswered ping counts.
     this.lastSeen = Date.now();
+    let asked = 0;
     this.pinger = setInterval(() => {
       if (ws.readyState !== WebSocket.OPEN) return;
-      if (Date.now() - this.lastSeen > 25_000) ws.close();
-      else ws.send('{"t":"ping"}');
+      if (asked > this.lastSeen) {
+        if (Date.now() - asked > 15_000) ws.close();
+        return;
+      }
+      asked = Date.now();
+      ws.send('{"t":"ping"}');
     }, 10_000);
   }
 
-  act(action) {
+  send(message) {
     if (this.ws?.readyState !== WebSocket.OPEN) return false;
-    this.ws.send(JSON.stringify({ t: 'act', action }));
+    this.ws.send(JSON.stringify(message));
     return true;
+  }
+
+  act(action) {
+    return this.send({ t: 'act', action });
+  }
+
+  /** The first message was accepted: from now on, keep reconnecting with it. */
+  steady() {
+    this.retry = 0;
+    this.accepted = true;
   }
 
   close() {
     this.closed = true;
     this.seat = null;
+    this.accepted = false;
     this.retry = 0;
     clearTimeout(this.timer);
     clearInterval(this.pinger);

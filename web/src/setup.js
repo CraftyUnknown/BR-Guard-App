@@ -1,12 +1,12 @@
 import { SERVICE_TYPES, mergeStops } from '../../shared/timetable.js';
+import { STATIONS } from '../../shared/network.js';
 import { formatTime, parseTime } from '../../shared/time.js';
 import { h, store, toast } from './dom.js';
 import { readTimetable, warmUp } from './ocr.js';
 
-// Names seen in the game so far. Every timetable you confirm adds to this list, which helps
-// the reader with names that are crossed out.
-const SEEN = ['Cuffley', 'Norrington', 'Freston Junction', 'Leaton', 'Belmond Green', 'Avonhill Silverton'];
-const knownStations = () => [...new Set([...(store.get('stations') ?? []), ...SEEN])];
+// Every station of the network map, plus any other name you confirmed, helps the reader with
+// names that are crossed out.
+const knownStations = () => [...new Set([...(store.get('stations') ?? []), ...STATIONS])];
 const remember = (names) => store.set('stations', [...new Set([...names, ...(store.get('stations') ?? [])])].slice(0, 300));
 
 /** Timetable form, used both to create a room and to edit it later. */

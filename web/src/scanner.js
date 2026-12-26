@@ -13,7 +13,7 @@ const TITLES = { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'S
 // What the game's info panel said last; kept between openings of the scanner.
 const panel = { today: null, returnsUntil: null, readAt: 0, seenAt: 0, tariffs: { anytime: true, offpeak: true, superoffpeak: true } };
 
-export function openScanner(getRoom, act) {
+export function openScanner(getRoom, act, record) {
   let running = true;
   let stream = null;
   let region = null;
@@ -137,11 +137,12 @@ export function openScanner(getRoom, act) {
   /** Tells the linked computer to check, and if set up, answer, the ticket on its screen. */
   function report(result, fields) {
     if (result.status === 'reading') reported = '';
-    if (!['valid', 'invalid'].includes(result.status) || !getRoom().desktop.online) return;
+    if (result.status === 'reading') return;
     const ticket = JSON.stringify([result, fields.from, fields.to, fields.type, fields.card]);
     if (ticket === reported) return;
+    record({ ...result, type: fields.type, from: fields.from, to: fields.to }, { same: reported !== '' });
     reported = ticket;
-    act({ type: 'scan', status: result.status });
+    if (result.status !== 'check' && getRoom().desktop.online) act({ type: 'scan', status: result.status });
   }
 
   /** The part of the video that is visible on screen, at camera resolution. */

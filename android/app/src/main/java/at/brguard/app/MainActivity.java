@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(OcrPlugin.class);
+        registerPlugin(CompanionPlugin.class);
         super.onCreate(savedInstanceState);
         // The timetable stays visible for a whole run.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

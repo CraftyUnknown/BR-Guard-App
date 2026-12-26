@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
 import { PROTOCOL } from '../shared/protocol.js';
 import { alertText } from '../shared/time.js';
+import { Rooms } from '../server/rooms.js';
 import { createServer } from '../server/index.js';
 
 const timetable = {
@@ -14,8 +15,9 @@ let app;
 // 16:52 in the UK; tests move it by hand
 let clock = Date.parse('2026-12-26T16:52:00Z');
 let url;
+const pushed = [];
 before(async () => {
-  app = createServer({ now: () => clock });
+  app = createServer({ now: () => clock, push: { publicKey: 'KEY', notify: async (sub, message) => { pushed.push({ sub, ...message }); return true; } } });
   await new Promise((r) => app.server.listen(0, r));
   url = `ws://localhost:${app.server.address().port}/ws`;
 });
@@ -238,7 +240,8 @@ test('after the last station a new timetable starts afresh for everyone', async 
   driver.act({ type: 'timetable', service: 'Shuttle', next: 0, stops: [...timetable.stops].reverse().map((s, i) => ({ name: s.name, time: 1100 + i })) });
   const s = (await guard.until((m) => m.room?.service === 'Shuttle')).room;
   assert.deepEqual([s.next, s.terminated, s.version, s.stops.map((x) => x.delay)], [0, false, 2, [0, 0, 0]]);
-  assert.deepEqual(s.alerts.map((a) => alertText(a, 0)), ['Timetable updated - Departure 18:20']);
+  // A message nobody has read yet is not lost with the old train.
+  assert.deepEqual(s.alerts.map((a) => alertText(a, 0)), ['private', 'Timetable updated - Departure 18:20']);
   const seen = (await watcher.until((m) => m.room?.service === 'Shuttle')).room;
   assert.deepEqual([seen.version, seen.alerts], [2, []]);
 });
@@ -259,4 +262,99 @@ test('passengers watch without taking a seat or changing anything', async () => 
   assert.deepEqual((await b.until((m) => m.t === 'state')).room.alerts, []);
   a.send({ t: 'create', role: 'passenger', timetable });
   assert.equal((await a.until((m) => m.t === 'error')).code, 'invalid');
+});
+
+const later = { service: 'Shuttle', next: 0, stops: [{ name: 'Leaton', time: 1050 }, { name: 'Cuffley', time: 1070 }] };
+
+test('queued timetables start by themselves when the train terminates', async () => {
+  const { guard, driver } = await pair();
+  guard.act({ type: 'queue', ...later });
+  guard.act({ type: 'queue', ...later, service: 'Commuter' });
+  let s = (await driver.until((m) => m.room?.queue.length === 2)).room;
+  assert.deepEqual([s.service, s.version], [timetable.service, 1], 'the current train is untouched');
+  driver.act({ type: 'terminate' });
+  s = (await guard.until((m) => m.room?.service === 'Shuttle')).room;
+  assert.deepEqual([s.terminated, s.next, s.version, s.queue.map((q) => q.service)], [false, 0, 2, ['Commuter']]);
+  guard.act({ type: 'unqueue', id: s.queue[0].id });
+  assert.equal((await driver.until((m) => m.room?.queue.length === 0)).room.service, 'Shuttle');
+  guard.act({ type: 'terminate' });
+  await guard.until((m) => m.room?.terminated);
+  guard.act({ type: 'queue', ...later });
+  assert.equal((await guard.until((m) => m.room?.version === 3)).room.terminated, false, 'nothing to wait for: starts at once');
+});
+
+test('the driver replies to the guard, and only the latest reply stays', async () => {
+  const { guard, driver } = await pair();
+  driver.act({ type: 'reply', text: 'Wait' });
+  driver.act({ type: 'reply', text: 'Ready' });
+  const s = (await guard.until((m) => m.room?.alerts.some((a) => a.text === 'Ready'))).room;
+  assert.deepEqual(s.alerts.map((a) => [a.kind, a.to, a.text]), [['reply', 'guard', 'Ready']]);
+  driver.act({ type: 'reply', text: 'anything else' });
+  assert.equal((await driver.until((m) => m.t === 'error')).code, 'invalid');
+  guard.act({ type: 'reply', text: 'Ready' });
+  assert.equal((await guard.until((m) => m.t === 'error')).code, 'forbidden');
+});
+
+test('a dispatcher follows several trains and writes to their crews, nothing else', async () => {
+  const [a, b, other] = [await pair(), await pair(), await pair()];
+  const desk = await client();
+  desk.send({ t: 'watch', codes: [a.code, b.code.toLowerCase(), 'ZZZZZ'] });
+  assert.deepEqual((await desk.until((m) => m.t === 'board')).missing, ['ZZZZZ']);
+  await desk.until((m) => m.t === 'train' && m.room.code === b.code);
+  assert.ok((await a.guard.until((m) => m.room?.online.dispatcher)).room);
+
+  desk.send({ t: 'dispatch', codes: [a.code, b.code, other.code], text: 'Hold' });
+  assert.equal((await desk.until((m) => m.t === 'sent')).trains, 2, 'only trains on the desk');
+  const told = [];
+  for (const who of [a.driver, a.guard, b.guard, b.driver]) told.push((await who.until((m) => m.room?.alerts.some((x) => x.text === 'Hold' && x.from === 'dispatcher'))).room);
+  const mine = told[0].alerts.find((x) => x.to === 'driver');
+  a.guard.act({ type: 'ack', id: mine.id });
+  a.driver.act({ type: 'ack', id: mine.id });
+  const seen = (await desk.until((m) => m.room?.code === a.code && m.room.alerts.some((x) => x.seen))).room.alerts;
+  assert.deepEqual(seen.map((x) => [x.to, x.seen]), [['guard', false], ['driver', true]], 'each side confirms for itself');
+
+  a.guard.act({ type: 'message', text: 'crew only' });
+  a.guard.act({ type: 'delay', minutes: 5, stop: 0 });
+  const s = (await desk.until((m) => m.room?.code === a.code && m.room.stops[0].delay === 5)).room;
+  assert.ok(!s.alerts.some((x) => x.text === 'crew only'), 'crew messages stay private');
+  desk.act({ type: 'next', stop: 2 });
+  assert.equal((await desk.until((m) => m.t === 'error')).code, 'no_seat');
+  desk.send({ t: 'unwatch', codes: [a.code] });
+  assert.equal((await a.guard.until((m) => m.room && !m.room.online.dispatcher)).room.online.dispatcher, false);
+});
+
+test('notifications go out in the reader’s time zone, only while nobody looks', async () => {
+  const { guard, driver } = await pair();
+  const sub = { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) } };
+  driver.act({ type: 'push', sub: { ...sub, endpoint: 'https://localhost/secret' }, zone: 'Europe/Vienna' });
+  assert.equal((await driver.until((m) => m.t === 'error')).code, 'push');
+  driver.act({ type: 'push', sub, zone: 'Europe/Vienna' });
+  guard.act({ type: 'depart', stop: 0 });
+  const s = (await driver.until((m) => m.room?.alerts.length === 1)).room;
+  assert.ok(!JSON.stringify(s).includes('googleapis'), 'the address stays on the server');
+  assert.equal(pushed.length, 0);
+  driver.send({ t: 'hidden', on: true });
+  driver.act({ type: 'ack', id: s.alerts[0].id });
+  await guard.until((m) => m.room?.alerts[0]?.seen);
+  guard.act({ type: 'delay', minutes: 5, stop: 1 });
+  await driver.until((m) => m.room?.alerts.length === 2);
+  driver.ws.close();
+  await guard.until((m) => m.room && !m.room.online.driver);
+  guard.act({ type: 'message', text: 'Hello' });
+  await guard.until((m) => m.room?.alerts.length === 3);
+  const time = timetable.stops[1].time + 5 + 60;
+  assert.deepEqual(pushed.map((p) => [p.title, p.body]), [['Guard', `Approx. 5 min late - ${String(Math.floor(time / 60)).padStart(2, '0')}:${String(time % 60).padStart(2, '0')} ${timetable.stops[1].name}`], ['Guard', 'Hello']]);
+});
+
+test('the guard is told once, half a minute before departure', () => {
+  let now = Date.parse('2026-12-26T16:51:29Z');
+  const rooms = new Rooms(() => now);
+  const { room } = rooms.create('guard', { ...later, stops: [{ name: 'Leaton', time: 1012 }, { name: 'Cuffley', time: 1013 }] });
+  assert.equal(rooms.soon().length, 0);
+  now += 1000;
+  assert.deepEqual(rooms.soon().map((d) => [d.stop.name, d.left]), [['Leaton', 30]]);
+  assert.equal(rooms.soon().length, 0);
+  rooms.act(room, 'guard', { type: 'next', stop: 1 });
+  now += 60_000;
+  assert.equal(rooms.soon().length, 0, 'nothing departs from the last station');
 });

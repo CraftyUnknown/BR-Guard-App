@@ -132,6 +132,51 @@ handle('listen', async (on) => {
   hook = uIOhook;
 });
 
+/**
+ * The overlay: a small window above the game that lets every click through. state holds what it
+ * shows and where; null closes it.
+ */
+let overlay = null;
+let overlayState = null;
+const OVERLAY = { width: 380, height: 190 };
+const CORNERS = ['top-left', 'top', 'top-right', 'bottom-left'];
+handle('overlay', (state) => {
+  overlayState = state;
+  if (!state) {
+    overlay?.destroy();
+    overlay = null;
+    return;
+  }
+  const { workArea: area } = findDisplay(state.screen);
+  const corner = CORNERS.includes(state.corner) ? state.corner : 'top';
+  const place = {
+    ...OVERLAY,
+    x: Math.round(corner.endsWith('left') ? area.x : corner.endsWith('right') ? area.x + area.width - OVERLAY.width : area.x + (area.width - OVERLAY.width) / 2),
+    y: Math.round(corner.startsWith('top') ? area.y : area.y + area.height - OVERLAY.height),
+  };
+  if (!overlay) {
+    overlay = new BrowserWindow({
+      ...place, frame: false, transparent: true, resizable: false, movable: false, focusable: false, skipTaskbar: true, hasShadow: false, show: false,
+      webPreferences: { preload: path.join(HERE, 'overlay-preload.cjs'), backgroundThrottling: false },
+    });
+    overlay.setAlwaysOnTop(true, 'screen-saver'); // above borderless full screen
+    overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    overlay.setIgnoreMouseEvents(true);
+    overlay.setContentProtection(true); // not part of the pictures this app reads
+    const made = overlay;
+    overlay.webContents.once('did-finish-load', () => {
+      if (made.isDestroyed()) return;
+      made.webContents.send('state', overlayState);
+      made.showInactive();
+    });
+    overlay.loadURL('app://ui/overlay.html');
+    return;
+  }
+  const at = overlay.getBounds();
+  if (at.x !== place.x || at.y !== place.y) overlay.setBounds(place);
+  overlay.webContents.send('state', state);
+});
+
 app.whenReady().then(() => {
   protocol.handle('app', (request) => {
     const file = path.join(UI, decodeURIComponent(new URL(request.url).pathname));
@@ -148,6 +193,8 @@ app.whenReady().then(() => {
     // Keep reading the screen while the game is in front of this window.
     webPreferences: { preload: path.join(HERE, 'preload.cjs'), backgroundThrottling: false },
   });
+  // The overlay does not count as a window: closing this one ends the app.
+  win.on('closed', () => app.quit());
   win.setContentProtection(true); // leaves this window out of its own captures (Windows, macOS)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
