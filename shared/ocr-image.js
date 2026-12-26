@@ -1,0 +1,144 @@
+/**
+ * One grey value per pixel. 'grey' suits dark text on light cards; 'min' (darkest channel)
+ * turns blue/orange fourthcards dark so their white text stands out.
+ */
+export function channelPass(rgba, mode) {
+  const out = new Uint8ClampedArray(rgba.length / 4);
+  for (let i = 0, p = 0; p < out.length; i += 4, p++) {
+    const r = rgba[i];
+    const g = rgba[i + 1];
+    const b = rgba[i + 2];
+    out[p] = mode === 'min' ? Math.min(r, g, b) : 0.3 * r + 0.59 * g + 0.11 * b;
+  }
+  return out;
+}
+
+/** Flattens a Tesseract result into words with boxes, dropping low-confidence noise. */
+export function wordsFrom(data, minConfidence = 35) {
+  const words = [];
+  for (const block of data.blocks ?? [])
+    for (const par of block.paragraphs)
+      for (const line of par.lines)
+        for (const w of line.words)
+          if (w.confidence >= minConfidence) words.push({ text: w.text, conf: Math.round(w.confidence), ...w.bbox });
+  return words;
+}
+
+/** Keeps the most confident reading where two passes read the same spot. */
+export function mergePasses(passes) {
+  const kept = [];
+  for (const w of passes.flat().sort((a, b) => b.conf - a.conf)) {
+    const area = (w.x1 - w.x0) * (w.y1 - w.y0);
+    const clash = kept.some((k) => {
+      const ix = Math.min(k.x1, w.x1) - Math.max(k.x0, w.x0);
+      const iy = Math.min(k.y1, w.y1) - Math.max(k.y0, w.y0);
+      return ix > 0 && iy > 0 && ix * iy > 0.3 * Math.min(area, (k.x1 - k.x0) * (k.y1 - k.y0));
+    });
+    if (!clash) kept.push(w);
+  }
+  return kept;
+}
+
+/** 'green', 'red' or null, from the vivid pixels inside a box. */
+export function textColour(rgba, width, { x0, y0, x1, y1 }) {
+  let green = 0;
+  let red = 0;
+  for (let y = Math.max(0, Math.floor(y0)); y < y1; y++) {
+    for (let x = Math.max(0, Math.floor(x0)); x < Math.min(width, x1); x++) {
+      const i = (y * width + x) * 4;
+      const [r, g, b] = [rgba[i], rgba[i + 1], rgba[i + 2]];
+      if (g > 130 && g - r > 40 && g - b > 40) green++;
+      else if (r > 130 && r - g > 40 && r - b > 40) red++;
+    }
+  }
+  const enough = (x1 - x0) * (y1 - y0) * 0.05;
+  if (Math.max(green, red) < enough) return null;
+  return green > red ? 'green' : 'red';
+}
+
+/** True when a line runs through the text, as the game draws over stations already called at. */
+export function isStruckOut(rgba, width, { x0, y0, x1, y1 }) {
+  const lum = (x, y) => {
+    const i = (y * width + x) * 4;
+    return 0.3 * rgba[i] + 0.59 * rgba[i + 1] + 0.11 * rgba[i + 2];
+  };
+  const [l, r] = [Math.max(0, Math.round(x0)), Math.min(width, Math.round(x1))];
+  let lo = 255;
+  let hi = 0;
+  for (let y = Math.round(y0); y < y1; y++) {
+    for (let x = l; x < r; x++) {
+      lo = Math.min(lo, lum(x, y));
+      hi = Math.max(hi, lum(x, y));
+    }
+  }
+  const cut = lo + (hi - lo) * 0.45;
+  for (let y = Math.round(y0 + (y1 - y0) * 0.35); y < y0 + (y1 - y0) * 0.8; y++) {
+    let run = 0;
+    let longest = 0;
+    for (let x = l; x < r; x++) longest = Math.max(longest, (run = lum(x, y) > cut ? run + 1 : 0));
+    if (longest > (r - l) * 0.8) return true;
+  }
+  return false;
+}
+
+/** Finds the game's green "Accept Ticket" pill by colour and shape; text on it is hard to OCR. */
+export function findAcceptButton(rgba, width, height) {
+  const step = Math.max(1, Math.round(width / 700));
+  const w = Math.floor(width / step);
+  const h = Math.floor(height / step);
+  const green = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * step * width + x * step) * 4;
+      const [r, g, b] = [rgba[i], rgba[i + 1], rgba[i + 2]];
+      if (g > 130 && g - r > 45 && g - b > 45) green[y * w + x] = 1;
+    }
+  }
+  let best = null;
+  for (let start = 0; start < green.length; start++) {
+    if (green[start] !== 1) continue;
+    const queue = [start];
+    green[start] = 2;
+    let [x0, x1, y0, y1, n] = [w, 0, h, 0, 0];
+    while (queue.length) {
+      const p = queue.pop();
+      const x = p % w;
+      const y = (p - x) / w;
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+      n++;
+      for (const [q, ok] of [[p - 1, x > 0], [p + 1, x < w - 1], [p - w, y > 0], [p + w, y < h - 1]]) {
+        if (ok && green[q] === 1) {
+          green[q] = 2;
+          queue.push(q);
+        }
+      }
+    }
+    const [bw, bh] = [x1 - x0 + 1, y1 - y0 + 1];
+    const shape = bw / bh;
+    if (bh < 8 || shape < 2.8 || shape > 6.5 || bw > w * 0.35 || n < bw * bh * 0.55) continue;
+    if (!best || n > best.n) best = { n, x0: x0 * step, y0: y0 * step, x1: (x1 + 1) * step, y1: (y1 + 1) * step };
+  }
+  if (!best) return null;
+  const { n, ...box } = best;
+  return box;
+}
+
+/** True when every box looks the same in both pictures ({ pixels, width, height }). */
+export function sameSpots(a, b, boxes) {
+  if (!boxes.length || a.width !== b.width || a.height !== b.height) return false;
+  return boxes.every(({ x0, y0, x1, y1 }) => {
+    let changed = 0;
+    let n = 0;
+    for (let y = Math.max(0, Math.floor(y0)); y < Math.min(a.height, y1); y++) {
+      for (let x = Math.max(0, Math.floor(x0)); x < Math.min(a.width, x1); x++) {
+        const i = (y * a.width + x) * 4;
+        n++;
+        if (Math.abs(a.pixels[i] - b.pixels[i]) + Math.abs(a.pixels[i + 1] - b.pixels[i + 1]) + Math.abs(a.pixels[i + 2] - b.pixels[i + 2]) > 90) changed++;
+      }
+    }
+    return n > 0 && changed / n < 0.02;
+  });
+}

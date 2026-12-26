@@ -1,0 +1,112 @@
+import { BrowserWindow, app, desktopCapturer, globalShortcut, ipcMain, net, protocol, screen } from 'electron';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const UI = path.join(HERE, 'build');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A real origin instead of file:// so the page can load its text reader and use storage.
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+
+let win = null;
+let armed = false; // clicks are refused here, not only in the window, unless switched on
+
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => win?.show());
+app.on('window-all-closed', () => app.quit());
+
+const findDisplay = (id) => screen.getAllDisplays().find((d) => String(d.id) === String(id)) ?? screen.getPrimaryDisplay();
+
+/** Our own pages only. */
+function handle(channel, fn) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!event.senderFrame?.url.startsWith('app://ui/')) throw new Error('Refused');
+    return fn(...args);
+  });
+}
+
+handle('screens', () =>
+  screen.getAllDisplays().map((d, i) => ({
+    id: String(d.id),
+    label: `Screen ${i + 1} (${Math.round(d.size.width * d.scaleFactor)} × ${Math.round(d.size.height * d.scaleFactor)})`,
+  })),
+);
+
+handle('capture', async (id) => {
+  const display = findDisplay(id);
+  const thumbnailSize = {
+    width: Math.round(display.size.width * display.scaleFactor),
+    height: Math.round(display.size.height * display.scaleFactor),
+  };
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize });
+  const source = sources.find((s) => s.display_id === String(display.id)) ?? (sources.length === 1 ? sources[0] : null);
+  if (!source || source.thumbnail.isEmpty()) throw new Error('The screen could not be captured. Check the screen recording permission.');
+  const { width, height } = source.thumbnail.getSize();
+  // Where this window sits in the picture, so its own text is not mistaken for a ticket.
+  const own = win.getBounds();
+  const [kx, ky] = [width / display.bounds.width, height / display.bounds.height];
+  const mask = win.isVisible() && !win.isMinimized()
+    ? { x: (own.x - display.bounds.x) * kx, y: (own.y - display.bounds.y) * ky, w: own.width * kx, h: own.height * ky }
+    : null;
+  return { width, height, bgra: source.thumbnail.toBitmap(), mask };
+});
+
+handle('arm', (on) => {
+  armed = on === true;
+});
+
+/** x and y are 0..1 across the captured screen, so image scaling does not matter. */
+handle('click', async (id, x, y) => {
+  if (!armed) return { ok: false, why: 'Automatic clicking is off' };
+  if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return { ok: false, why: 'Target is off the screen' };
+  const { bounds, scaleFactor } = findDisplay(id);
+  const dip = { x: bounds.x + x * bounds.width, y: bounds.y + y * bounds.height };
+  const own = win.getBounds();
+  const covered = win.isVisible() && !win.isMinimized() && dip.x >= own.x && dip.x <= own.x + own.width && dip.y >= own.y && dip.y <= own.y + own.height;
+  if (covered) return { ok: false, why: 'This window covers the ticket. Move it aside' };
+
+  const { Button, Point, mouse } = await import('@nut-tree-fork/nut-js');
+  mouse.config.autoDelayMs = 0;
+  let point = dip; // macOS works in points
+  if (process.platform === 'win32') point = screen.dipToScreenPoint({ x: Math.round(dip.x), y: Math.round(dip.y) });
+  else if (process.platform === 'linux') point = { x: dip.x * scaleFactor, y: dip.y * scaleFactor };
+  const to = new Point(Math.round(point.x), Math.round(point.y));
+  // The game only notices the button under the pointer after it has seen the pointer move there.
+  await mouse.setPosition(new Point(to.x - 3, to.y - 3));
+  await wait(60);
+  await mouse.setPosition(to);
+  await wait(60);
+  if (!armed) return { ok: false, why: 'Stopped' };
+  await mouse.pressButton(Button.LEFT);
+  await wait(50);
+  await mouse.releaseButton(Button.LEFT);
+  return { ok: true };
+});
+
+app.whenReady().then(() => {
+  protocol.handle('app', (request) => {
+    const file = path.join(UI, decodeURIComponent(new URL(request.url).pathname));
+    if (!file.startsWith(UI + path.sep)) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).href);
+  });
+  win = new BrowserWindow({
+    width: 440,
+    height: 760,
+    minWidth: 360,
+    backgroundColor: '#0d1b2a',
+    autoHideMenuBar: true,
+    icon: path.join(HERE, 'icon.png'),
+    // Keep reading the screen while the game is in front of this window.
+    webPreferences: { preload: path.join(HERE, 'preload.cjs'), backgroundThrottling: false },
+  });
+  win.setContentProtection(true); // leaves this window out of its own captures (Windows, macOS)
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.loadURL('app://ui/index.html');
+  globalShortcut.register('F8', () => {
+    armed = false;
+    win?.webContents.send('stop');
+  });
+});
+app.on('will-quit', () => globalShortcut.unregisterAll());

@@ -1,0 +1,333 @@
+import { bestMatch, letters, similarity, toSegments } from './text.js';
+import { MONTHS, addDays, isoDate, showDate } from './time.js';
+
+export const TARIFFS = { anytime: 'Anytime', offpeak: 'Off-Peak', superoffpeak: 'Super Off-Peak' };
+export const FOURTHCARDS = ['Network', 'Young Adult', 'Youth Saver'];
+
+const TYPES = Object.keys(TARIFFS).flatMap((tariff) =>
+  ['single', 'return', 'daysingle', 'dayreturn'].map((trip) => ({
+    key: tariff + trip,
+    tariff,
+    trip: trip.endsWith('return') ? 'return' : 'single',
+    label: `${TARIFFS[tariff]} ${trip.startsWith('day') ? 'Day ' : ''}${trip.endsWith('return') ? 'Return' : 'Single'}`,
+  })),
+);
+
+const isLabel = (s, label, min = 0.8) => similarity(s.text, label) >= min;
+const box = ({ x0, y0, x1, y1 }) => ({ x0, y0, x1, y1 });
+
+function findDate(text) {
+  let m = /(\d{2})\s?\/\s?(\d{2})\s?\/\s?(\d{4})/.exec(text);
+  if (m) return { iso: isoDate(+m[3], +m[2], +m[1]), style: 'slash' };
+  m = /(?<!\d)(\d{2})[\s\-.]*([A-Za-z0]{3})[\s\-.]*(\d{4}|\d{2})(?!\d)/.exec(text);
+  if (!m) return null;
+  const month = MONTHS.indexOf(m[2].toUpperCase().replace(/0/g, 'O')) + 1;
+  if (!month) return null;
+  const year = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+  return {
+    iso: isoDate(year, month, +m[1]),
+    // Fourthcards use two-digit years; an e-ticket writes its expiry in mixed case.
+    style: m[3].length === 2 ? 'card' : m[2] === m[2].toUpperCase() ? 'travel' : 'until',
+  };
+}
+
+function findType(text) {
+  const t = letters(text);
+  if (t.length < 9 || t.length > 26) return null;
+  let best = null;
+  for (const type of TYPES) {
+    const score = similarity(t, type.key);
+    if (score >= 0.86 && (!best || score > best.score)) best = { type, score };
+  }
+  return best?.type ?? null;
+}
+
+const inOrder = (code, name) => {
+  let i = 0;
+  const n = letters(name);
+  if (n[0] !== code[0]?.toLowerCase()) return false;
+  for (const c of n) if (c === code[i]?.toLowerCase()) i++;
+  return i === code.length;
+};
+
+/**
+ * Finds ticket, fourthcard and info-panel fields in OCR words.
+ * colourOf(box) may return 'green' or 'red' so the panel's allowed tariffs can be told apart.
+ */
+export function parseTicket(words, stops = [], colourOf = () => null) {
+  const segs = toSegments(words);
+  const names = stops.map((s) => s.name);
+  const fields = {};
+  const boxes = [];
+  const panel = {};
+  const mark = (key, seg) => boxes.push({ key, ...box(seg) });
+  const set = (key, value, seg) => {
+    if (fields[key] !== undefined || value === undefined) return;
+    fields[key] = value;
+    if (seg) mark(key, seg);
+  };
+  const station = (text) => bestMatch(text, names, 0.72) ?? text.replace(/[^A-Za-z'&\- ]/g, '').trim();
+  const rightOf = (label) =>
+    segs
+      .filter((s) => s !== label && s.x0 >= label.x1 - label.h * 0.3 && Math.abs(s.cy - label.cy) < label.h * 0.7)
+      .sort((a, b) => a.x0 - b.x0)
+      .find((s) => s.x0 - label.x1 < label.h * 12);
+  const below = (label, maxLines = 2) =>
+    segs
+      .filter((s) => s.cy > label.cy + label.h * 0.5 && s.y0 - label.y1 < label.h * maxLines)
+      .filter((s) => (s.x0 < label.x1 && s.x1 > label.x0) || Math.abs(s.x1 - label.x1) < label.h * 2)
+      .sort((a, b) => a.y0 - b.y0)[0];
+
+  const details = segs.find((s) => isLabel(s, 'Ticket Details'));
+  const travelRow = segs.find((s) => isLabel(s, 'Travel Date') || /^travel date/i.test(s.text));
+  const codes = segs.map((s) => ({ s, m: /\b([A-Z]{3})[\s\-–—]*[-–—]\s*([A-Z]{3})$/.exec(s.text.trim()) })).find((c) => c.m);
+  const typeLabel = segs.find((s) => isLabel(s, 'TICKET TYPE') && s.text === s.text.toUpperCase());
+  const paper = segs.find((s) => similarity(s.text, 'Valid for one journey') > 0.75 || similarity(s.text, 'Refundable and exchangeable for a fee') > 0.75);
+
+  if (details || travelRow) fields.kind = 'smartcard';
+  else if (paper) fields.kind = 'paper';
+  else if (codes || typeLabel) fields.kind = 'eticket';
+  const smart = segs.find((s) => isLabel(s, 'SMARTCARD', 0.85));
+  if (smart || segs.some((s) => similarity(s.text, 'Tap on a smartcard to scan it') > 0.8)) {
+    fields.smartcardSeen = true;
+    if (smart && !fields.kind) mark('smartcard', smart);
+  }
+
+  // Ticket type
+  for (const s of segs) {
+    const type = findType(s.text.replace(/^ticket type/i, ''));
+    if (type) set('type', type.label, s);
+    if (type && fields.tariff === undefined) Object.assign(fields, { tariff: type.tariff, trip: type.trip });
+  }
+
+  // From / To on paper tickets and scanned smartcards
+  for (const [key, re] of [['from', /^from\b[\s:.\-]*/i], ['to', /^to\b[\s:.\-]*/i]]) {
+    for (const s of segs) {
+      if (!re.test(s.text)) continue;
+      const rest = s.text.replace(re, '');
+      const value = letters(rest).length >= 3 ? s : rightOf(s);
+      const text = value === s ? rest : value?.text;
+      if (!text || letters(text).length < 3 || findDate(text)) continue;
+      set(key, station(text), value);
+    }
+  }
+
+  // E-ticket: station names in small capitals, each above its large three-letter code
+  if (fields.kind === 'eticket') {
+    const big = segs.filter((s) => /^[A-Z]{3}$/.test(s.text.trim()) && (!typeLabel || (s.cy < typeLabel.cy && s.h > typeLabel.h * 1.5)));
+    const left = big.find((a) => big.some((b) => b.x0 > a.x1 && Math.abs(a.cy - b.cy) < a.h * 0.5));
+    const right = left && big.find((b) => b.x0 > left.x1 && Math.abs(left.cy - b.cy) < left.h * 0.5);
+    const above = (code, edge) =>
+      code &&
+      segs
+        .filter((s) => s.cy < code.y0 && code.y0 - s.y1 < code.h * 1.5 && Math.abs(s[edge] - code[edge]) < code.h && letters(s.text).length > 3)
+        .sort((a, b) => b.y0 - a.y0)[0];
+    for (const [key, seg, code] of [
+      ['from', above(left, 'x0'), left?.text.trim() ?? codes?.m[1]],
+      ['to', above(right, 'x1'), right?.text.trim() ?? codes?.m[2]],
+    ]) {
+      const at = seg ?? (key === 'from' ? left : right) ?? codes?.s;
+      const byName = seg && bestMatch(seg.text, names, 0.72);
+      const byCode = code ? names.filter((n) => inOrder(code, n)) : [];
+      if (byName) set(key, byName, at);
+      else if (byCode.length === 1 && !seg) set(key, byCode[0], at);
+      else if (seg || code) set(key, seg ? titleCase(seg.text) : code, at);
+    }
+  }
+
+  // Dates
+  const upTo = segs.find((s) => /valid up to/i.test(s.text) || similarity(s.text, 'Returns valid up to') > 0.75);
+  const panelSeen = upTo || segs.some((s) => isLabel(s, 'Ticket Type Validity'));
+  for (const s of segs) {
+    const d = findDate(s.text);
+    if (!d?.iso) continue;
+    if (d.style === 'slash') {
+      if (travelRow && Math.abs(travelRow.cy - s.cy) < s.h * 0.7 && s.x1 > travelRow.x0 && s.x0 - travelRow.x1 < s.h * 12) set('date', d.iso, s);
+      else if (upTo && s.cy >= upTo.cy - upTo.h * 0.3 && s.y0 - upTo.y1 < s.h * 2) panel.returnsUntil ??= d.iso;
+      else if (panelSeen) panel.today ??= d.iso;
+    } else if (d.style === 'card') {
+      if (!fields.cardUntil) set('cardUntil', d.iso, s);
+    } else if (d.style === 'until') set('until', d.iso, s);
+    else set('date', d.iso, s);
+  }
+
+  // Fourthcard itself ("YOUNG ADULT FOURTHCARD")
+  for (const s of segs) {
+    const l = letters(s.text);
+    if (l.length < 14 || similarity(l.slice(-10), 'fourthcard') < 0.8) continue;
+    const raw = l.slice(0, -10);
+    set('card', FOURTHCARDS.find((c) => similarity(c, raw) >= 0.7) ?? titleCase(s.text.replace(/\s*four.*$/i, '')), s);
+  }
+
+  // Class and the discount the ticket was sold with
+  const cls = segs.find((s) => ['Standard Class', 'First Class'].some((c) => similarity(c, s.text) > 0.8));
+  if (cls) {
+    set('class', /first/i.test(cls.text) ? 'First' : 'Standard', cls);
+    const refund = segs.find((s) => similarity(s.text, 'Refundable and exchangeable for a fee') > 0.7);
+    const known = segs.find((s) => s.cy > cls.cy && s.y0 - cls.y1 < cls.h * 2 && Math.abs(s.x0 - cls.x0) < cls.h * 1.5 && FOURTHCARDS.some((c) => similarity(c, s.text) >= 0.7));
+    if (known) set('discount', bestMatch(known.text, FOURTHCARDS, 0.7), known);
+    else if (refund) {
+      const between = segs.find((s) => s.cy > cls.cy + cls.h * 0.5 && s.cy < refund.cy - refund.h * 0.4 && Math.abs(s.x0 - cls.x0) < cls.h * 1.5 && letters(s.text).length > 3);
+      set('discount', between ? titleCase(between.text) : null, between);
+    }
+  }
+  const cardLabel = segs.find((s) => /^\W*fourthcard\b/i.test(s.text) && letters(s.text).length < 24);
+  if (cardLabel && (fields.kind === 'smartcard' || fields.kind === 'eticket')) {
+    const inline = cardLabel.text.replace(/^\W*fourthcard\W*/i, '');
+    const value = letters(inline).length > 2 ? cardLabel : fields.kind === 'smartcard' ? rightOf(cardLabel) : below(cardLabel);
+    const text = value === cardLabel ? inline : value?.text;
+    if (text && letters(text).length > 3) set('discount', bestMatch(text, FOURTHCARDS, 0.7) ?? titleCase(text), value);
+    else set('discount', null);
+  }
+
+  // Tariffs the info panel lists as allowed right now
+  for (const s of segs) {
+    if (/[()]/.test(s.text)) continue;
+    const l = letters(s.text);
+    const tariff = Object.keys(TARIFFS).find((t) => l.length >= 7 && similarity(l, t) >= (t === 'anytime' ? 0.85 : 0.88));
+    if (!tariff || !panelSeen) continue;
+    const colour = colourOf(box(s));
+    if (colour) (panel.tariffs ??= {})[tariff] = colour === 'green';
+  }
+
+  return { fields, boxes, panel };
+}
+
+function titleCase(text) {
+  return text
+    .replace(/[^A-Za-z'&\- ]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\b[a-z]/g, (c) => c.toUpperCase());
+}
+
+/**
+ * Decides whether a ticket is good on this train.
+ * `wrong` lists the field keys at fault, in the order found.
+ * status: 'valid' | 'invalid' | 'check' (a person must look) | 'reading' (not enough read yet)
+ */
+export function validateTicket(fields, { stops = [], next = 0, today, returnsUntil, tariffs = {} }) {
+  const problems = [];
+  const wrong = [];
+  const problem = (field, text) => {
+    problems.push(text);
+    wrong.push(field);
+  };
+  const checks = [];
+  const missing = [];
+
+  if (!fields.kind && !fields.type && !fields.from && !fields.to) {
+    if (fields.smartcardSeen) return { status: 'check', reasons: ['Tap the smartcard in the game to scan it'] };
+    if (!fields.card) return { status: 'reading', reasons: ['Point the camera at a ticket'] };
+  }
+
+  if (!fields.tariff) missing.push('ticket type');
+  else if (tariffs[fields.tariff] === false) problem('type', `${TARIFFS[fields.tariff]} tickets are not valid at this time`);
+
+  const index = (name) => stops.findIndex((s) => s.name === name);
+  const from = index(fields.from);
+  const to = index(fields.to);
+  const names = stops.map((s) => s.name);
+  const place = (key, label) => {
+    const name = fields[key];
+    if (!name) missing.push(label);
+    else if (index(name) < 0) {
+      // Close to a real stop but not certain: probably a misread, so a person should look.
+      const close = bestMatch(name, names, 0.55);
+      if (close) checks.push(`${label[0].toUpperCase()}${label.slice(1)} reads “${name}”. Is it ${close}?`);
+      else problem(key, `${name} is not on this train's timetable`);
+    }
+  };
+  place('from', 'origin');
+  place('to', 'destination');
+  if (from > next) problem('from', `Boarding at ${fields.from}, which is still ahead`);
+  if (to >= 0 && to < next) problem('to', `${fields.to} has already been passed`);
+  if (from >= 0 && to >= 0 && from >= to) problem('to', 'Wrong direction for this train');
+
+  if (!fields.date) missing.push('travel date');
+  else if (fields.date > today) problem('date', `Not valid until ${showDate(fields.date)}`);
+  else if (fields.date < today) {
+    if (fields.trip === 'single') problem('date', `Dated ${showDate(fields.date)}, not today`);
+    else if (fields.trip === 'return') {
+      if (addDays(fields.date, 30) < today) problem('date', `Return expired (dated ${showDate(fields.date)})`);
+      else checks.push(`Dated ${showDate(fields.date)}: only good as the return leg`);
+    }
+  }
+  if (fields.until) {
+    const limit = returnsUntil ?? addDays(today, 30);
+    if (fields.until < today) problem('until', `Expired ${showDate(fields.until)}`);
+    else if (fields.until > limit) problem('until', `Valid-until date is past the ${showDate(limit)} limit`);
+  } else if (fields.kind === 'eticket' && fields.trip === 'return') missing.push('valid-until date');
+
+  if (fields.cardUntil && fields.cardUntil < today) problem('cardUntil', `Fourthcard expired ${showDate(fields.cardUntil)}`);
+  if (fields.discount && fields.card && similarity(fields.discount, fields.card) < 0.7) {
+    problem('card', `Ticket needs a ${fields.discount} Fourthcard, passenger has ${fields.card}`);
+  } else if (fields.discount && !fields.card) checks.push(`Needs a ${fields.discount} Fourthcard: none seen`);
+  else if (fields.discount === undefined) missing.push('fourthcard line');
+  if (fields.card && !fields.cardUntil) missing.push('fourthcard expiry');
+
+  if (problems.length) return { status: 'invalid', reasons: problems, wrong };
+  if (missing.length) {
+    if (fields.smartcardSeen && !fields.kind) return { status: 'check', reasons: ['Tap the smartcard in the game to scan it'] };
+    return { status: 'reading', reasons: [`Still reading: ${missing.join(', ')}`] };
+  }
+  if (checks.length) return { status: 'check', reasons: checks };
+  return { status: 'valid', reasons: [] };
+}
+
+/**
+ * Combines several camera frames of one ticket. Each field takes its most frequent recent
+ * reading, and the ticket is forgotten when it leaves the picture or a new one replaces it.
+ */
+export class TicketTracker {
+  constructor({ window = 6, emptyFrames = 2 } = {}) {
+    Object.assign(this, { window, emptyFrames });
+    this.reset();
+  }
+
+  reset() {
+    this.frames = [];
+    this.empty = 0;
+    this.conflicts = [];
+    this.fields = {};
+  }
+
+  add(fields) {
+    const useful = Object.keys(fields).length > 0;
+    if (!useful) {
+      if (++this.empty >= this.emptyFrames) this.reset();
+      return this.fields;
+    }
+    this.empty = 0;
+    const differs = ['type', 'from', 'to', 'date', 'card', 'cardUntil', 'until', 'kind'].some(
+      (k) => fields[k] && this.fields[k] && fields[k] !== this.fields[k],
+    );
+    if (differs) {
+      this.conflicts.push(fields);
+      if (this.conflicts.length >= 2) {
+        // Two disagreeing frames in a row: this is a different ticket, not a misread.
+        const fresh = this.conflicts;
+        this.reset();
+        this.frames = fresh;
+      }
+    } else {
+      this.conflicts = [];
+      this.frames.push(fields);
+    }
+    this.frames = this.frames.slice(-this.window);
+    this.fields = this.merge();
+    return this.fields;
+  }
+
+  merge() {
+    const out = {};
+    for (const key of new Set(this.frames.flatMap(Object.keys))) {
+      const votes = new Map();
+      for (const f of this.frames) if (f[key] !== undefined) votes.set(f[key], (votes.get(f[key]) ?? 0) + 1);
+      // A real value beats "none seen": blanks are easily produced by a missed line.
+      const ranked = [...votes].sort((a, b) => (a[0] === null) - (b[0] === null) || b[1] - a[1]);
+      out[key] = ranked[0][0];
+    }
+    return out;
+  }
+}
