@@ -20,6 +20,7 @@ env:
   VITE_SERVER_URL: ${{ vars.SERVER_URL }}
   RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release }}
 
+# Each app goes into the release as soon as it is built, so a slow one does not hold up the others.
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -34,8 +35,10 @@ jobs:
   android:
     needs: test
     runs-on: ubuntu-latest
+    permissions: { contents: write }
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - uses: actions/setup-java@v4
@@ -47,6 +50,11 @@ jobs:
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk BR-Guard.apk
       - uses: actions/upload-artifact@v4
         with: { name: BR-Guard-Android, path: BR-Guard.apk, if-no-files-found: error }
+      - name: Put into the release
+        if: env.RELEASE_TAG
+        shell: bash
+        run: gh release upload "$RELEASE_TAG" BR-Guard.apk --repo "$GITHUB_REPOSITORY" --clobber
+        env: { GH_TOKEN: '${{ github.token }}' }
 
   desktop:
     needs: test
@@ -56,8 +64,10 @@ jobs:
         # Mac runners are slow and costly, so those builds only happen for releases.
         os: ${{ (github.event_name == 'release' || inputs.release) && fromJSON('["windows-latest", "macos-latest"]') || fromJSON('["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
+    permissions: { contents: write }
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: '**/package-lock.json' }
       - run: npm ci
@@ -73,15 +83,8 @@ jobs:
             desktop/release/*.exe
             desktop/release/*.dmg
           if-no-files-found: error
-
-  release:
-    if: github.event_name == 'release' || inputs.release
-    needs: [android, desktop]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { merge-multiple: true }
-      - run: gh release upload "$RELEASE_TAG" ./*.apk ./*.exe ./*.dmg --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Put into the release
+        if: env.RELEASE_TAG
+        shell: bash
+        run: gh release upload "$RELEASE_TAG" $(ls desktop/release/*.exe desktop/release/*.dmg 2>/dev/null) --repo "$GITHUB_REPOSITORY" --clobber
         env: { GH_TOKEN: '${{ github.token }}' }
