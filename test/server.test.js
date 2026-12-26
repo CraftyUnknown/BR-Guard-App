@@ -254,7 +254,7 @@ test('passengers watch without taking a seat or changing anything', async () => 
     assert.equal((await p.until((m) => m.t === 'joined')).token, undefined);
     await p.until((m) => m.t === 'state');
   }
-  for (const action of [{ type: 'delay', minutes: 5, stop: 0 }, { type: 'next', stop: 2 }, { type: 'timetable', ...timetable }, { type: 'terminate' }, { type: 'autoNext', on: false }, { type: 'clock', time: 5 }, { type: 'auto', on: true }, { type: 'link', code: 'X' }, { type: 'unlink' }, { type: 'signal' }, { type: 'cab' }]) {
+  for (const action of [{ type: 'delay', minutes: 5, stop: 0 }, { type: 'next', stop: 2 }, { type: 'timetable', ...timetable }, { type: 'terminate' }, { type: 'autoNext', on: false }, { type: 'clock', time: 5 }, { type: 'auto', on: true }, { type: 'link', code: 'X' }, { type: 'unlink' }, { type: 'signal' }, { type: 'cab' }, { type: 'sell', ticket: {} }, { type: 'checkTicket', code: 'x' }]) {
     a.act(action);
     assert.equal((await a.until((m) => m.t === 'error')).code, 'forbidden', action.type);
   }
@@ -357,4 +357,20 @@ test('the guard is told once, half a minute before departure', () => {
   rooms.act(room, 'guard', { type: 'next', stop: 1 });
   now += 60_000;
   assert.equal(rooms.soon().length, 0, 'nothing departs from the last station');
+});
+
+test('only the guard sells and checks tickets; anyone may look one up', async () => {
+  const { guard, driver } = await pair();
+  const [from, to] = [timetable.stops[0].name, timetable.stops[2].name];
+  guard.act({ type: 'sell', ticket: { from, to, type: 'Single', class: 'First', passengers: 1 } });
+  const { ticket, code } = await guard.until((m) => m.t === 'sold');
+  assert.deepEqual([ticket.from, ticket.to], [from, to]);
+  guard.act({ type: 'checkTicket', code });
+  assert.equal((await guard.until((m) => m.t === 'checked')).result.status, 'valid');
+  guard.act({ type: 'sell', ticket: { from, to: from } });
+  assert.equal((await guard.until((m) => m.t === 'error')).code, 'invalid');
+  driver.act({ type: 'sell', ticket: { from, to, type: 'Single', class: 'First', passengers: 1 } });
+  assert.equal((await driver.until((m) => m.t === 'error')).code, 'invalid');
+  const seen = await (await fetch(`${url.replace('ws:', 'http:').replace('/ws', '')}/ticket?code=${code}`)).json();
+  assert.deepEqual([seen.ticket.id, seen.uses.length], [ticket.id, 1]);
 });

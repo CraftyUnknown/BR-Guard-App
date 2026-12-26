@@ -1,5 +1,6 @@
 import '@fontsource-variable/overpass';
 import './style.css';
+import { ticketCode } from '../../shared/sold.js';
 import { alertText, formatTime, zoneShift } from '../../shared/time.js';
 import { chime, isPopup, showAlerts, unlockSound } from './alerts.js';
 import { openDesk } from './desk.js';
@@ -11,6 +12,7 @@ import { scanRoom } from './qr.js';
 import { askForTimetable, roomScreen, setCurrentRoom } from './room.js';
 import { serverButton } from './server.js';
 import { openSettings, setSetting, settings } from './settings.js';
+import { showScannedTicket } from './sell.js';
 import { setupScreen } from './setup.js';
 import { recordProgress, recordTicket } from './shift.js';
 
@@ -66,6 +68,8 @@ const connection = new Connection({
   other(msg) {
     if (msg.t === 'desktop-result') toast(`Computer: ${msg.text}`);
     if (msg.t === 'ticket') recordTicket(msg.ticket, { source: 'computer' });
+    if (msg.t === 'sold') dispatchEvent(new CustomEvent('ticket-sold', { detail: { ticket: msg.ticket, code: msg.code } }));
+    if (msg.t === 'checked') dispatchEvent(new CustomEvent('ticket-checked', { detail: msg }));
     if (msg.t === 'soon' && settings().countdown) {
       const text = `Departure in ${msg.left} seconds: ${msg.name}`;
       chime('soon');
@@ -80,6 +84,7 @@ const connection = new Connection({
   },
   error({ code, message }) {
     toast(message, 'bad');
+    dispatchEvent(new Event('server-error'));
     if (['no_room', 'taken', 'replaced', 'unreachable', 'address'].includes(code) || pending) {
       const wasCreating = pending === 'create';
       pending = null;
@@ -309,5 +314,11 @@ async function keepAwake() {
 }
 document.addEventListener('visibilitychange', keepAwake);
 home();
+// Someone scanned a sold ticket with their phone's camera.
+const scanned = ticketCode(location.search);
+if (scanned) {
+  history.replaceState(null, '', location.pathname);
+  showScannedTicket(scanned);
+}
 // A fresh app without an address can do nothing else first.
 if (!serverAddress()) document.querySelector('.server-button').click();
