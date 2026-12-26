@@ -49,11 +49,30 @@ test('driver’s timetable: arrivals, passed stations, half minutes and platform
   const words = JSON.parse(readFileSync(new URL('./fixtures/driver-timetable.json', import.meta.url)));
   const rows = parseTimetable(words, [...KNOWN, 'Bowes Green TMC']);
   assert.deepEqual(rows.map((s) => `${formatTime(s.time)} ${s.name} ${s.platform ?? '-'}`), [
-    '21:25 Bowes Green TMC -', '21:30 Hawley 6', '21:33 Fleetwood 1', '21:35 Rowton 1', '21:38 Belmond Green 1', '21:41 Bawtry Road 1', '21:44 Leaton 6',
+    '21:25 Bowes Green TMC -', '21:27 Kenwood Palace -', '21:30 Hawley 6', '21:33 Fleetwood 1', '21:35 Rowton 1', '21:38 Belmond Green 1', '21:41 Bawtry Road 1', '21:44 Leaton 6',
     '21:47 Henley Park 1', '21:51 Fortis Green 4', '21:53 Beckford 2', '21:55 Langstead 2', '21:58 Mereford 2', '22:01 Fairholt 1',
   ]);
   assert.deepEqual(rows.filter((s) => s.arrival !== null).map((s) => `${s.name} ${formatTime(s.arrival)}`), ['Hawley 21:28']);
-  assert.deepEqual(rows.filter((s) => s.left).map((s) => s.name), ['Bowes Green TMC']);
+  assert.deepEqual(rows.filter((s) => s.left).map((s) => s.name), ['Bowes Green TMC', 'Kenwood Palace']);
+  assert.deepEqual(rows.filter((s) => s.pass).map((s) => s.name), ['Kenwood Palace']);
+});
+
+const passing = JSON.parse(readFileSync(new URL('./fixtures/driver-passing.json', import.meta.url)));
+const line = (words) => parseTimetable(words, KNOWN).map((s) => `${formatTime(s.time)} ${s.name}${s.platform ? ` ${s.platform}` : ''}${s.pass ? ' pass' : ''}`);
+const PASSING = [
+  '22:03 Fairholt 1', '22:06 Mereford 1', '22:08 Langstead 1', '22:10 Beckford 1', '22:13 Fortis Green 3', '22:14 Henley Park 2 pass', '22:20 Leaton 7', '22:21 Bawtry Road 2 pass',
+  '22:24 Belmond Green 2', '22:26 Rowton 2 pass', '22:28 Fleetwood 3', '22:31 Hawley 5', '22:34 Kenwood Palace 2', '22:38 Worham 4', '22:40 Thornfield Mainline 3 pass', '22:42 Tuffnell Town 2', '22:46 Avonhill Silverton 3',
+];
+
+test('driver’s timetable: stations the train passes, and extra notes', () => {
+  assert.deepEqual(line(passing), PASSING);
+});
+
+test('driver’s timetable: a station stays when the line below it was not legible', () => {
+  const lost = [[190, 210], [381, 397], [765, 781]]; // below Mereford, Henley Park and Worham
+  const rest = passing.filter((w) => !lost.some(([top, bottom]) => w.y0 >= top - 4 && w.y1 <= bottom + 4 && w.x0 > 200 && w.x0 < 300));
+  assert.ok(rest.length < passing.length - 5);
+  assert.deepEqual(line(rest).map((s) => s.slice(0, 9)), PASSING.map((s) => s.slice(0, 9)));
 });
 
 test('two looks at one picture complete each other', () => {

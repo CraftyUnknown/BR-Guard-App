@@ -1,3 +1,4 @@
+import { callsOnly } from './calls.js';
 import { bestMatch, letters, similarity, toSegments } from './text.js';
 import { MONTHS, addDays, isoDate, showDate } from './time.js';
 
@@ -213,7 +214,8 @@ function titleCase(text) {
  * `wrong` lists the field keys at fault, in the order found.
  * status: 'valid' | 'invalid' | 'check' (a person must look) | 'reading' (not enough read yet)
  */
-export function validateTicket(fields, { stops = [], next = 0, skipped = false, today, returnsUntil, tariffs = {} }) {
+export function validateTicket(fields, { stops: all = [], next: at = 0, skipped = false, today, returnsUntil, tariffs = {} }) {
+  const { stops, next } = callsOnly(all, at);
   const problems = [];
   const wrong = [];
   const problem = (field, text) => {
@@ -238,6 +240,7 @@ export function validateTicket(fields, { stops = [], next = 0, skipped = false, 
   const place = (key, label) => {
     const name = fields[key];
     if (!name) missing.push(label);
+    else if (all.some((s) => s.pass && s.name === name)) problem(key, `This train passes ${name} without stopping`);
     else if (index(name) < 0) {
       // Close to a real stop but not certain: probably a misread, so a person should look.
       const close = bestMatch(name, names, 0.55);

@@ -1,3 +1,4 @@
+import { callsOnly } from './calls.js';
 import { findStation } from './network.js';
 import { letters } from './text.js';
 import { addDays, showDate, ukToday } from './time.js';
@@ -23,7 +24,8 @@ const same = (a, b) => letters(findStation(a) ?? a) === letters(findStation(b) ?
  * Judges a genuine ticket on this train. Returns { status, reasons, wrong, back }, where back says
  * that it is being used for the return journey.
  */
-export function judgeSold(ticket, { stops, next, skipped = false }, today) {
+export function judgeSold(ticket, { stops: all, next: at, skipped = false }, today) {
+  const { stops, next } = callsOnly(all, at);
   const problems = [];
   const checks = [];
   const wrong = [];
@@ -46,7 +48,7 @@ export function judgeSold(ticket, { stops, next, skipped = false }, today) {
   }
 
   const away = [[from, start], [to, end]].filter(([i]) => i < 0).map(([, name]) => name);
-  if (away.length) checks.push(`${away.join(' and ')} ${away.length > 1 ? 'are' : 'is'} not on this train’s timetable. Is the passenger changing trains?`);
+  if (away.length) checks.push(`This train does not stop at ${away.join(' or ')}. Is the passenger changing trains?`);
   if (from >= 0 && to >= 0 && from >= to) problem('to', 'Wrong direction for this train');
   else {
     if (from > next) problem('from', `Starts at ${start}, which is still ahead`);

@@ -1,3 +1,4 @@
+import { isBehind } from '../../shared/calls.js';
 import { alertText, describeDelay, formatTime, parseTime, ukMinutes, untilStop, zoneShift } from '../../shared/time.js';
 import { REPLIES } from './alerts.js';
 import { h, openDialog, toast } from './dom.js';
@@ -23,17 +24,21 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
   // A delay that only starts further down the line
   const laterStop = stops.slice(next).find((s) => s.delay !== delay);
 
+  // The first station in the list when those behind the train are hidden
+  const behind = stops.filter((s, i) => isBehind(stops, next, i, gameMinutes(room))).length;
+  const first = Math.min(behind, stops.length - 1);
+
   const row = (s, i) => {
-    const passed = i < next;
+    const passed = isBehind(stops, next, i, gameMinutes(room));
     const until = i === next ? h('small.until', {}, untilStop(s, gameMinutes(room), new Date().getSeconds())) : null;
-    return h(`li.stop${i === next ? '.next' : ''}${passed ? '.passed' : ''}${i === stops.length - 1 ? '.last' : ''}`, {},
+    return h(`li.stop${i === next ? '.next' : ''}${passed ? '.passed' : ''}${i === stops.length - 1 ? '.last' : ''}${s.pass ? '.passing' : ''}${i === first ? '.first' : ''}`, {},
       h(passenger ? 'div.row' : 'button.row', { onclick: passenger ? null : () => stationDialog({ room, index: i, guard, act }) },
         h('span.times', {},
           s.delay ? h('span.new', {}, until, show(s.time + s.delay)) : null,
           h(`span${s.delay ? '.old' : ''}`, {}, s.delay ? null : until, show(s.time)),
         ),
         h('span.dot', { 'aria-hidden': 'true' }),
-        h('span.name', {}, h('span', {}, s.name, s.platform ? ' ' : null, s.platform ? h('span.platform', { 'aria-label': `Platform ${s.platform}` }, `P${s.platform}`) : null), Number.isInteger(s.arrival) ? h('small.arrives', {}, `Arrives ${show(s.arrival + s.delay)}`) : null, i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
+        h('span.name', {}, h('span', {}, s.name, s.platform ? ' ' : null, s.platform ? h('span.platform', { 'aria-label': `Platform ${s.platform}` }, `P${s.platform}`) : null), Number.isInteger(s.arrival) ? h('small.arrives', {}, `Arrives ${show(s.arrival + s.delay)}`) : null, s.pass ? h('small', {}, 'Passes without stopping') : null, i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
       ),
     );
   };
@@ -70,7 +75,7 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
         'Skip to next station by time'),
       room.online.dispatcher && !passenger ? h('span.following', {}, 'Dispatcher watching') : null,
       room.followingCab ? h('span.following', {}, 'Following the driver’s screen') : null,
-      next > 0 ? h('button.quiet.passed-toggle', { onclick: (e) => { showPassed = !showPassed; e.target.closest('.room').querySelector('.line').classList.toggle('show-passed', showPassed); e.target.textContent = passedLabel(next); } }, passedLabel(next)) : null,
+      behind > 0 ? h('button.quiet.passed-toggle', { onclick: (e) => { showPassed = !showPassed; e.target.closest('.room').querySelector('.line').classList.toggle('show-passed', showPassed); e.target.textContent = passedLabel(behind); } }, passedLabel(behind)) : null,
     ),
     h(`ol.line${showPassed ? '.show-passed' : ''}`, {}, ...stops.map(row), upcoming ? null : h('li.done', {}, h('p', {}, 'Train terminated'), passenger ? h('p.hint', {}, 'Waiting for the next timetable.') : h('button.primary', { onclick: onNewTimetable }, 'Scan new timetable')), waiting),
     role === 'driver' ? h('footer.guard-bar', {},
@@ -164,6 +169,9 @@ const clockParts = (room) => {
     clock.replaceChildren(...clockParts(currentRoom));
     const until = document.querySelector('.until');
     const stop = currentRoom.stops[currentRoom.next];
+    // A station that is only passed moves to the passed ones as soon as its minute is over.
+    const shown = [...document.querySelectorAll('.line .stop')];
+    if (shown.length === currentRoom.stops.length && shown.some((el, i) => !el.classList.contains('passed') && isBehind(currentRoom.stops, currentRoom.next, i, gameMinutes(currentRoom)))) dispatchEvent(new Event('room-redraw'));
     if (until && stop) until.textContent = untilStop(stop, gameMinutes(currentRoom), new Date().getSeconds());
   }
   // Just after each full second, so that none is skipped
@@ -210,6 +218,7 @@ function stationDialog({ index, room, guard, act }) {
     const add = (minutes) => act({ type: 'delay', minutes, stop: index });
     return [
       h('h2', {}, stop.name),
+      stop.pass ? h('p', {}, 'The train passes this station without stopping.') : null,
       stop.platform ? h('p', {}, `Platform ${stop.platform}`) : null,
       arrives,
       heading,
@@ -219,8 +228,8 @@ function stationDialog({ index, room, guard, act }) {
       h('div.stack', {},
         h('button.quiet', { type: 'button', onclick: () => act({ type: 'delay', minutes: 0, reset: true, stop: index }) }, 'Reset to on time from here'),
         index === room.stops.length - 1 ? h('button.primary', { type: 'button', onclick: () => { act({ type: 'terminate' }); close(); } }, 'Train has terminated') :
-        guard ? h('button.primary', { type: 'button', onclick: () => { act({ type: 'depart', stop: index }); close(); } }, 'Send “Depart” to driver') : null,
-        h('button', { type: 'button', onclick: () => { act({ type: 'next', stop: index }); close(); } }, 'Set as next station'),
+        guard && !stop.pass ? h('button.primary', { type: 'button', onclick: () => { act({ type: 'depart', stop: index }); close(); } }, 'Send “Depart” to driver') : null,
+        stop.pass ? null : h('button', { type: 'button', onclick: () => { act({ type: 'next', stop: index }); close(); } }, 'Set as next station'),
         h('button.quiet', { type: 'button', onclick: close }, 'Close'),
       ),
     ];

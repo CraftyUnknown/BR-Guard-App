@@ -19,7 +19,8 @@ const cleanName = (text) =>
 
 // What the driver's timetable writes below each station: "Stop - P1", "Departed on time", "Passed 1¼ E"
 const STATUS = /^\W{0,2}(stop(?!\s+at\b)|stopped|depart|departed|pass|passed|terminate|terminated)\b/i;
-const PLATFORM = /[-–—]\s*P\s?([0-9OIl|]{1,2}[A-Z]?)(?![A-Za-z0-9])/;
+// The dash is thin and sometimes lost.
+const PLATFORM = /(?:[-–—]|\b(?:[Ss]top|[Pp]ass|[Dd]epart|[Tt]erminate))\s*P\s?([0-9OIl|]{1,2}[A-Z]?)(?![A-Za-z0-9])/;
 const middle = (list) => list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)];
 
 /**
@@ -52,27 +53,44 @@ function parseDriverTimetable(segments, knownStations) {
         .filter((s) => letters(s.name).length >= 3),
     );
     const platform = PLATFORM.exec(l.text)?.[1].replace(/[Il|]/g, '1').replace(/O/g, '0') ?? null;
-    return { kind: l.kind, name: name ? (bestMatch(name.name, knownStations, 0.8) ?? name.name) : null, time: time?.time ?? null, platform, box: name ?? time ?? l };
+    return { kind: l.kind, name: name ? (bestMatch(name.name, knownStations, 0.8) ?? name.name) : null, time: time?.time ?? null, platform, box: name ?? time ?? l, timeX: time?.x1, y: l.cy };
   });
-  if (rows.filter((r) => r.name && r.time !== null).length < 2) return null;
+  const read = rows.filter((r) => r.name && r.time !== null);
+  if (read.length < 2) return null;
+
+  // A station whose lower line was not legible still has its name and its time in their columns.
+  const gap = middle(status.map((l, i) => l.cy - rows[i].box.cy));
+  const right = middle(read.map((r) => r.timeX));
+  const left = middle(read.map((r) => r.box.x0));
+  for (const s of segments) {
+    const at = parseTime(TIME.exec(s.text)?.[1]);
+    if (at === null || Math.abs(s.x1 - right) > h * 3 || rows.some((r) => r.time === at && Math.abs(r.y - s.cy) < h * 2)) continue;
+    const name = segments
+      .filter((n) => !STATUS.test(n.text) && Math.abs(n.x0 - left) < h * 1.5 && Math.abs(n.cy - s.cy) < h * 1.1)
+      .map((n) => ({ ...n, name: cleanName(n.text) }))
+      .find((n) => letters(n.name).length >= 3 && !rows.some((r) => Math.abs(r.box.cy - n.cy) < h * 0.7));
+    if (name) rows.push({ kind: 'unknown', name: bestMatch(name.name, knownStations, 0.8) ?? name.name, time: at, platform: null, box: name, y: name.cy + gap });
+  }
+  rows.sort((a, b) => a.y - b.y);
 
   const stops = [];
   for (const row of rows) {
     // A longer stop has one line for the arrival and one for the departure. The arrival's name is
     // crossed out and may be unreadable.
     const arrival = stops.at(-1);
-    if (arrival && /^stop/.test(arrival.kind) && /^depart/.test(row.kind) && (!arrival.name || !row.name || similarity(arrival.name, row.name) > 0.6)) {
+    if (arrival && (/^stop/.test(arrival.kind) || (arrival.kind === 'unknown' && arrival.name === row.name)) && /^depart/.test(row.kind) && (!arrival.name || !row.name || similarity(arrival.name, row.name) > 0.6)) {
       stops[stops.length - 1] = { ...row, name: row.name ?? arrival.name, time: row.time ?? arrival.time, arrival: arrivalBefore(arrival.time, row.time), platform: row.platform ?? arrival.platform };
     } else stops.push(row);
   }
   return stops
-    .filter((s) => !s.kind.startsWith('pass') && (s.name || s.time !== null))
+    .filter((s) => s.name || s.time !== null)
     .map(({ kind, name, time, arrival = null, platform, box }) => ({
       name: name ?? '',
       time,
       arrival,
       platform,
-      left: kind === 'departed',
+      pass: kind.startsWith('pass'),
+      left: kind === 'departed' || kind === 'passed',
       box: { x0: box.x0, y0: box.y0, x1: box.x1, y1: box.y1 },
     }));
 }
@@ -80,8 +98,8 @@ function parseDriverTimetable(segments, knownStations) {
 /**
  * Reads the in-game Schedule panel or the timetable on the driver's screen. Returns stops top to
  * bottom as { name, time, box }, where time is minutes or null when it could not be read. From the
- * driver's screen they also have a platform and an arrival time (or null) and `left`, true once the train has departed;
- * stations it only passes are left out.
+ * driver's screen they also have a platform and an arrival time (or null) and `left`, true once
+ * the train has departed, and `pass`, true where it does not stop.
  */
 export function parseTimetable(words, knownStations = []) {
   const segments = toSegments(words);
@@ -152,7 +170,7 @@ export function fillGaps(rows, others) {
     if (!same) return row;
     // Part of a crossed-out name is often lost, so the longer of two matching readings is better.
     const longer = letters(same.name).startsWith(letters(row.name)) && same.name.length > row.name.length;
-    return { ...row, name: longer ? same.name : row.name, time: row.time ?? same.time, arrival: row.arrival ?? same.arrival, platform: row.platform ?? same.platform };
+    return { ...row, name: longer ? same.name : row.name, time: row.time ?? same.time, arrival: row.arrival ?? same.arrival, platform: row.platform ?? same.platform, ...('pass' in row && { pass: row.pass || same.pass === true, left: row.left || same.left === true }) };
   });
 }
 

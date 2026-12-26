@@ -16,7 +16,7 @@ It works on the website and in the Android app. The desktop app is an optional e
 
 ## Playing together
 
-1. **Create a room:** choose your role, photograph the game's Schedule panel or the timetable on the driver's screen (or pick a screenshot), check the stations and choose the service type. Platforms and separate arrival times on the driver's timetable are read too.
+1. **Create a room:** choose your role, photograph the game's Schedule panel or the timetable on the driver's screen (or pick a screenshot), check the stations and choose the service type. Platforms and separate arrival times on the driver's timetable are read too. Stations the train only passes are listed smaller and never become the next station.
 2. **Share the room code:** tap it to show a QR code. Your partner scans it or types the code, and joins in the other role. Others can join as passengers.
 3. **Tap a station** to add a delay, send "Depart", or set it as the next stop. A delay counts from that station on, never for earlier ones, and shows in orange.
 4. **Check tickets** opens the camera. Recognised fields get red boxes, and the result shows below.
