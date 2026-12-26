@@ -18,6 +18,7 @@ const time = (text) => {
  *   At Platform  18:02:14
  * While the train stands at a station, the departure moves to the top:
  *   Depart / Kenwood Palace  18:02 / Platform 2, then the next part ("Then stop at")
+ * At the last station it says "Terminate at", or "Then terminate at" in the second part (`ends`).
  * `standing` tells the two apart. Returns null when the panel is not there. `station` is a name from `stops`, or null with
  * `unknown` holding what was read. `box` is where the panel is and `times` its column of times.
  * `missing` holds a station of `known` that the panel shows but `stops` lacks; its time is null if not legible.
@@ -30,14 +31,18 @@ export function parseCab(words, stops, known = []) {
   const heading = (s) => {
     if (/\d/.test(s.text)) return null;
     if (similarity(s.text, 'Stop at') > 0.8 || similarity(s.text, 'Then stop at') > 0.8) return 'stop';
+    if (similarity(s.text, 'Terminate at') > 0.8 || similarity(s.text, 'Then terminate at') > 0.8) return 'end';
     if (similarity(s.text, 'Depart') > 0.8 || similarity(s.text, 'Then depart') > 0.8) return 'depart';
     if (similarity(s.text, 'Pass') > 0.8 || similarity(s.text, 'Then pass') > 0.8) return 'pass';
     return null;
   };
   const all = [];
   for (const label of segs) {
-    const kind = heading(label);
-    if (!kind) continue;
+    const found = heading(label);
+    if (!found) continue;
+    // The last station is a stop like others, only without a departure.
+    const ends = found === 'end';
+    const kind = ends ? 'stop' : found;
     const under = segs
       .filter((s) => s.cy > label.cy + label.h * 0.5 && s.y0 - label.y1 < label.h * 1.5 && Math.abs(s.x0 - label.x0) < label.h * 2 && letters(s.text).length > 2)
       .sort((a, b) => a.y0 - b.y0)[0];
@@ -50,7 +55,7 @@ export function parseCab(words, stops, known = []) {
         .map((s) => /^Platform\s+(\d{1,2}[A-Z]?)\b/i.exec(s.text)?.[1])
         .find(Boolean) ??
       null;
-    all.push({ kind, then: /^\W*th/i.test(label.text), label, under, raw: own[1].trim(), name: bestMatch(own[1], [...names, ...others], 0.75), platform });
+    all.push({ kind, ends, then: /^\W*th/i.test(label.text), label, under, raw: own[1].trim(), name: bestMatch(own[1], [...names, ...others], 0.75), platform });
   }
   // Other text on the screen, like this app's own window, can hold these words too.
   const sure = (b) => (b.name ? 2 : 0) + (b.platform ? 1 : 0);
@@ -64,7 +69,8 @@ export function parseCab(words, stops, known = []) {
   if (!main) return null;
   const standing = main.kind === 'depart' && !main.then;
   // The game shows its clock in the top bar as well, so only what is below the heading counts.
-  const { label } = main;
+  // "Terminate at" has no letter that reaches below the line, so it seems smaller than the others.
+  const label = main.ends ? { ...main.label, h: main.label.h * 1.3 } : main.label;
   const below = segs.filter((s) => s.cy > label.cy && s.cy - label.cy < label.h * 14 && s.x0 > label.x0 - label.h * 2 && s.x0 - label.x0 < label.h * 40);
   const clockSeg = below.find((s) => CLOCK.test(s.text));
   const expected = below.map((s) => /Exp[a-z]*[.,:]*\s*(\d.*)/i.exec(s.text)?.[1]).map((t) => (t ? time(t) : null)).find((t) => t !== null) ?? null;
@@ -75,11 +81,12 @@ export function parseCab(words, stops, known = []) {
     .filter((s) => s !== clockSeg && !/Exp/i.test(s.text) && s.x1 > under.x1 - 1 && Math.abs(s.cy - under.cy) < Math.max(s.h, under.h) * 0.6)
     .map((s) => time(s.text)).find((t) => t !== null) ?? null;
   // On the way, the arrival is next to the station and its departure in the part below.
-  const arrives = main.kind === 'stop' ? timeBeside(main) : null;
+  // Timetables hold the arrival as the time of the last station.
+  const arrives = main.kind === 'stop' && !main.ends ? timeBeside(main) : null;
   const departs = blocks.find((b) => b.kind === 'depart' && b.name === main.name && (main.name || b === main));
 
   // The thin and red figures are hard to read together with the rest: this is where to look closer.
-  const size = Math.min(label.h, main.under.h);
+  const size = main.ends ? label.h : Math.min(label.h, main.under.h);
   // With only the second part legible, the first one is above it.
   const top = label.y0 - (main.then ? size * 6 : 0);
   const times = {
@@ -89,11 +96,12 @@ export function parseCab(words, stops, known = []) {
 
   const platforms = {};
   for (const b of blocks) if (b.name && b.platform) platforms[b.name] = b.platform;
-  const near = segs.filter((s) => s.y0 >= main.label.y0 - 2 && s.y1 <= (clockSeg?.y1 ?? main.label.y1 + main.label.h * 11) + 2 && s.x0 >= main.label.x0 - main.label.h * 2 && s.x1 <= (clockSeg ? clockSeg.x1 + label.h * 2 : label.x0 + label.h * 28));
+  const near = segs.filter((s) => s.y0 >= main.label.y0 - 2 && s.y1 <= (clockSeg?.y1 ?? main.label.y1 + label.h * 11) + 2 && s.x0 >= main.label.x0 - label.h * 2 && s.x1 <= (clockSeg ? clockSeg.x1 + label.h * 2 : label.x0 + label.h * 28));
   const station = names.includes(main.name) ? main.name : null;
-  const departure = departs ? timeBeside(departs) : null;
+  const departure = main.ends ? timeBeside(main) : departs ? timeBeside(departs) : null;
   const passes = blocks.find((b) => b.kind === 'pass' && !b.then);
-  const lacks = [passes, main].find((b) => others.includes(b?.name));
+  const last = blocks.find((b) => b.ends);
+  const lacks = [passes, main, last].find((b) => others.includes(b?.name));
   const when = lacks === main ? departure : lacks && timeBeside(lacks);
   return {
     station,
@@ -101,6 +109,7 @@ export function parseCab(words, stops, known = []) {
     missing: lacks ? { name: lacks.name, time: when, arrival: lacks === main ? arrives : null, platform: lacks.platform, pass: lacks === passes } : null,
     platforms,
     standing,
+    ends: main.ends,
     arrival: arrives,
     departure,
     times,
@@ -110,7 +119,7 @@ export function parseCab(words, stops, known = []) {
       x0: Math.min(...near.map((s) => s.x0)), y0: Math.min(top, ...near.map((s) => s.y0)),
       // Without the clock in its corner, the panel's usual size says how far it goes.
       x1: Math.max(...near.map((s) => s.x1), clockSeg ? 0 : label.x0 + label.h * 24),
-      y1: Math.max(...near.map((s) => s.y1), clockSeg ? 0 : label.y0 + label.h * 10), h: main.label.h,
+      y1: Math.max(...near.map((s) => s.y1), clockSeg ? 0 : label.y0 + label.h * 10), h: label.h,
     },
   };
 }
@@ -202,7 +211,7 @@ export class CabTracker {
     const same = this.expected.station === cab.station && this.expected.standing === cab.standing;
     if (cab.expected !== null || !same || ++this.expected.missed >= 3) this.expected = { station: cab.station, standing: cab.standing, time: cab.expected, missed: 0 };
     const arrives = arrivalBefore(stop.arrival, time) ?? arrivalBefore(cab.arrival, time);
-    const delay = cabDelay({ ...cab, expected: this.expected.time }, time, arrives, stop === stops.at(-1));
+    const delay = cabDelay({ ...cab, expected: this.expected.time }, time, arrives, cab.ends || stop === stops.at(-1));
     const key = `${cab.station}|${delay}`;
     this.count = key === this.key ? this.count + 1 : 1;
     this.key = key;
