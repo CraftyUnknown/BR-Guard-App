@@ -43,11 +43,13 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
     );
   };
 
-  const lastSent = room.alerts.findLast((a) => (guard && a.from === 'guard') || a.kind === 'reply');
+  const lastSent = room.alerts.findLast((a) => (guard && a.from === 'guard') || a.kind === 'reply' || (a.from === role && a.to === 'dispatcher'));
+  const toDispatcher = lastSent?.to === 'dispatcher';
+  const askDispatcher = () => messageDialog(act, { to: 'dispatcher', watching: room.online.dispatcher });
   const lastLine = !lastSent ? null : h('p.last-sent', {},
-    h('span', {}, lastSent.kind === 'reply' ? `${guard ? 'Driver' : 'You'}: ${lastSent.text}` : alertText(lastSent, shift)),
+    h('span', {}, lastSent.kind === 'reply' ? `${guard ? 'Driver' : 'You'}: ${lastSent.text}` : toDispatcher ? `To dispatcher: ${lastSent.text}` : alertText(lastSent, shift)),
     lastSent.kind === 'reply' && guard ? h(`b${lastSent.text === 'Ready' ? '.seen' : ''}`, {}, new Date(lastSent.at).toTimeString().slice(0, 5)) :
-      h(`b${lastSent.seen ? '.seen' : ''}`, {}, lastSent.seen ? `Seen by ${other}` : 'Not seen yet'));
+      h(`b${lastSent.seen ? '.seen' : ''}`, {}, lastSent.seen ? `Seen by ${toDispatcher ? 'dispatcher' : other}` : 'Not seen yet'));
 
   // The trains that follow this one
   const waiting = h('li.waiting', {},
@@ -80,7 +82,8 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
     h(`ol.line${showPassed ? '.show-passed' : ''}`, {}, ...stops.map(row), upcoming ? null : h('li.done', {}, h('p', {}, 'Train terminated'), passenger ? h('p.hint', {}, 'Waiting for the next timetable.') : h('button.primary', { onclick: onNewTimetable }, 'Scan new timetable')), waiting),
     role === 'driver' ? h('footer.guard-bar', {},
       lastLine,
-      h('div.replies', { role: 'group', 'aria-label': 'Tell the guard' }, ...REPLIES.map((text) => h(`button${lastSent?.text === text ? '.chosen' : ''}`, { onclick: () => act({ type: 'reply', text }) && toast(`Guard told: ${text}`) }, text))),
+      h('div.replies', { role: 'group', 'aria-label': 'Tell the guard' }, ...REPLIES.map((text) => h(`button${lastSent?.kind === 'reply' && lastSent.text === text ? '.chosen' : ''}`, { onclick: () => act({ type: 'reply', text }) && toast(`Guard told: ${text}`) }, text))),
+      h('button', { onclick: askDispatcher }, 'Message dispatcher'),
     ) : null,
     guard ? h('footer.guard-bar', {},
       lastLine,
@@ -88,6 +91,7 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
         next === stops.length - 1 ? h('button.primary.depart', { onclick: () => act({ type: 'terminate' }) }, `${upcoming.name} - Train terminated`) :
         upcoming ? h('button.primary.depart', { onclick: () => act({ type: 'depart', stop: next }) }, `${show(upcoming.time + delay)} ${upcoming.name} - Depart`) : null,
         h('button', { onclick: () => messageDialog(act) }, 'Message driver'),
+        h('button', { onclick: askDispatcher }, 'Message dispatcher'),
         h('button', { onclick: () => openScanner(() => currentRoom, act, recordTicket) }, 'Check tickets'),
         h('button', { onclick: () => openSell(currentRoom, act) }, 'Sell ticket'),
       ),
@@ -236,18 +240,24 @@ function stationDialog({ index, room, guard, act }) {
   }, 'sheet').addEventListener('close', () => window.removeEventListener('room-state', refresh));
 }
 
-function messageDialog(act) {
+const PRESETS = {
+  driver: ['Ready to depart', 'Hold at the platform', 'Doors closing', 'Please call me in chat'],
+  dispatcher: ['Signal is red', 'Held at the station', 'Problem with the train', 'Line is blocked', 'Request a new platform'],
+};
+
+function messageDialog(act, { to = 'driver', watching = true } = {}) {
   openDialog((close) => {
-    const text = h('textarea', { rows: 3, maxLength: 200, placeholder: 'Type a message', 'aria-label': 'Message to driver', required: true });
+    const text = h('textarea', { rows: 3, maxLength: 200, placeholder: 'Type a message', 'aria-label': `Message to ${to}`, required: true });
     const send = (value) => {
-      if (value.trim() && act({ type: 'message', text: value })) {
-        toast('Sent to driver');
+      if (value.trim() && act({ type: to === 'driver' ? 'message' : 'report', text: value })) {
+        toast(watching ? `Sent to ${to}` : 'Saved until a dispatcher follows this train');
         close();
       }
     };
     return h('form', { onsubmit: (e) => { e.preventDefault(); send(text.value); } },
-      h('h2', {}, 'Message driver'),
-      h('div.presets', {}, ...['Ready to depart', 'Hold at the platform', 'Doors closing', 'Please call me in chat'].map((m) => h('button', { type: 'button', onclick: () => send(m) }, m))),
+      h('h2', {}, `Message ${to}`),
+      watching ? null : h('p.hint', {}, 'No dispatcher is following this train at the moment. Your message waits until one does.'),
+      h('div.presets', {}, ...PRESETS[to].map((m) => h('button', { type: 'button', onclick: () => send(m) }, m))),
       text,
       h('div.actions', {}, h('button.primary', {}, 'Send'), h('button.quiet', { type: 'button', onclick: close }, 'Cancel')),
     );

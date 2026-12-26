@@ -62,6 +62,8 @@ The printer must understand ESC/POS, as nearly all small receipt printers do. Ti
 
 Choose **Dispatcher** on the start screen and add trains by their room code or QR code. Drag and zoom the map, and tap a train for its next station, delay and crew. Messages go to one train or to all of them, and guard and driver each get a full-screen alert.
 
+Guard and driver write back with **Message dispatcher**. The message appears at the top of the dispatcher's list with a sound, to reply or confirm. If nobody dispatches the train yet, it waits until someone does.
+
 Positions are estimated from the timetable, the delay and the next station; they are not read from the game. The crew sees "Dispatcher watching", and the dispatcher does not see messages between guard and driver.
 
 ## Server

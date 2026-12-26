@@ -105,6 +105,11 @@ export class Rooms {
     for (const to of ROLES) this.#alert(room, 'dispatcher', 'message', text, { to });
   }
 
+  /** The dispatcher has read what the crew wrote. */
+  seenByDispatcher(room) {
+    for (const a of room.alerts) if (a.to === 'dispatcher') a.seen = true;
+  }
+
   /** Links a computer to the room; replaces the one linked before. */
   linkComputer(room, computer) {
     room.touched = this.now();
@@ -235,6 +240,13 @@ export class Rooms {
         const text = cleanText(action.text, 200);
         if (!text) throw invalid('Write a message first.');
         this.#alert(room, role, 'message', text);
+        return;
+      }
+      case 'report': {
+        // From guard or driver to whoever dispatches the train, now or later.
+        const text = cleanText(action.text, 200);
+        if (!text) throw invalid('Write a message first.');
+        this.#alert(room, role, 'message', text, { to: 'dispatcher' });
         return;
       }
       case 'reply':
@@ -376,7 +388,7 @@ export class Rooms {
   /** Passengers do not get the messages between guard and driver. */
   view(room, role) {
     const { code, service, stops, next, autoNext, clockOffset, skipped, version, queue } = room;
-    const alerts = role === 'passenger' ? [] : role === 'dispatcher' ? room.alerts.filter((a) => a.from === 'dispatcher' || a.kind === 'reply') : room.alerts;
+    const alerts = role === 'passenger' ? [] : role === 'dispatcher' ? room.alerts.filter((a) => a.from === 'dispatcher' || a.to === 'dispatcher' || a.kind === 'reply') : room.alerts;
     return {
       code, service, stops, next, alerts, autoNext, clockOffset, skipped, version, queue,
       terminated: next >= stops.length,

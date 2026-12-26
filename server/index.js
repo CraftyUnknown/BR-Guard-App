@@ -150,6 +150,12 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
     if (!ws.trains) throw new RoomError('no_seat', 'Open the dispatcher’s desk first.');
     const chosen = [...ws.trains].filter((room) => msg.codes?.includes?.(room.code));
     if (msg.t === 'unwatch') chosen.forEach((room) => unwatch(ws, room));
+    else if (msg.t === 'seen') {
+      for (const room of chosen) {
+        rooms.seenByDispatcher(room);
+        broadcast(room);
+      }
+    }
     else {
       if (!chosen.length) throw new RoomError('invalid', 'Choose a train first.');
       for (const room of chosen) {
@@ -283,7 +289,7 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
         }
         if (msg?.t === 'desktop') return offerPairing(ws);
         if (msg?.t === 'hidden') return void (ws.hidden = msg.on === true);
-        if (['watch', 'unwatch', 'dispatch'].includes(msg?.t)) return desk(ws, msg);
+        if (['watch', 'unwatch', 'dispatch', 'seen'].includes(msg?.t)) return desk(ws, msg);
         if (msg?.t === 'act') {
           if (!ws.seat) throw new RoomError('no_seat', 'Join a room first.');
           if (computerAction(ws.seat, msg.action)) return;

@@ -134,11 +134,11 @@ input[type=radio] { accent-color: var(--yellow); width: 22px; height: 22px; marg
 .last-sent span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .last-sent b { font-weight: 650; white-space: nowrap; color: var(--orange); }
 .last-sent b.seen { color: #7fd6a1; }
-.guard-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; }
+.guard-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: .6rem; }
 .guard-actions button { min-height: 56px; padding-inline: .5rem; line-height: 1.2; }
 .guard-actions .depart { grid-column: 1 / -1; font-size: 1.1rem; }
 @media (min-width: 760px) {
-  .guard-actions { grid-template-columns: 2fr 1fr 1fr 1fr; }
+  .guard-actions { grid-template-columns: 2fr 1fr 1fr 1fr 1fr; }
   .guard-actions .depart { grid-column: auto; }
 }
 
@@ -315,6 +315,11 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
 .number.late { background: var(--orange); }
 .card-delay { white-space: nowrap; }
 .card-delay.late { color: var(--orange); }
+.trains > li.from-crew { display: grid; grid-template-columns: auto 1fr; gap: .5rem .7rem; padding: .7rem .8rem; border: 2px solid var(--orange); }
+.from-crew p { overflow-wrap: anywhere; }
+.from-crew small { color: var(--muted); }
+.from-crew .actions { grid-column: 1 / -1; }
+.from-crew .actions button { flex: 1; }
 .train-more { display: grid; gap: .35rem; padding: 0 .8rem .8rem; }
 .train-more .actions { margin-top: .3rem; }
 @media (max-width: 800px) {
