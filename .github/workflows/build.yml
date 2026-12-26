@@ -76,5 +76,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { merge-multiple: true }
-      - run: gh release create "$GITHUB_REF_NAME" ./*.apk ./*.exe ./*.dmg --repo "$GITHUB_REPOSITORY" --title "BR Guard $GITHUB_REF_NAME"
+      # The release may already exist: publishing one on the GitHub website creates the tag that starts this build.
+      - run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "BR Guard $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" ./*.apk ./*.exe ./*.dmg --repo "$GITHUB_REPOSITORY" --clobber
         env: { GH_TOKEN: '${{ github.token }}' }
