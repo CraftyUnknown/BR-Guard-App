@@ -1,7 +1,7 @@
 import '@fontsource-variable/overpass';
 import QRCode from 'qrcode';
 import { chooseClick } from '../../shared/auto.js';
-import { CabTracker, parseCab, timeIn } from '../../shared/cab.js';
+import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
 import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
@@ -302,7 +302,16 @@ async function followCab() {
   try {
     const { canvas, width, height } = await capture();
     const frame = frameFrom(canvas);
-    const look = async (rect, target) => parseCab(await frame.ocr(rect, target, 'light'), room.stops, [...STATIONS, ...DEPOTS]);
+    const known = [...STATIONS, ...DEPOTS];
+    const look = async (rect, target) => {
+      const words = await frame.ocr(rect, target, 'light');
+      const found = parseCab(words, room.stops, known);
+      if (!found) return null;
+      const { h: line, ...at } = found.times;
+      const times = { x0: at.x0, y0: Math.max(0, at.y0), x1: Math.min(width, at.x1), y1: Math.min(height, at.y1) };
+      if (times.x1 <= times.x0 || times.y1 <= times.y0) return found;
+      return addTimes(found, words, await frame.ocr(times, ((times.x1 - times.x0) * 40) / line, 'light'), room.stops, known);
+    };
     let cab = null;
     // The panel grows with the screen; its letters are read best at the size of a 1300 px high one.
     const scale = 1300 / height;
@@ -312,15 +321,6 @@ async function followCab() {
     if (!cab && Date.now() - searched > 3000) {
       cab = await look({ x0: 0, y0: 0, x1: width, y1: height }, width * scale * (searches++ % 2 ? 1.3 : 1));
       searched = Date.now();
-    }
-    const stop = room?.stops.find((s) => s.name === cab?.station);
-    if (cab?.spot && (stop || cab.standing) && (cab.standing ? cab.departure === null : cab.arrival === null && !Number.isInteger(stop?.arrival))) {
-      const { h: line, ...at } = cab.spot;
-      const spot = { x0: at.x0, y0: Math.max(0, at.y0), x1: Math.min(width, at.x1), y1: Math.min(height, at.y1) };
-      if (spot.x1 > spot.x0) {
-        cab[cab.standing ? 'departure' : 'arrival'] = timeIn(await frame.ocr(spot, ((spot.x1 - spot.x0) * 50) / line, 'light'));
-        if (cab.missing && cab.standing) cab.missing.time = cab.departure;
-      }
     }
     if (!room || role !== 'cab') return;
     const { x0, y0, x1, y1, h: line } = cab?.box ?? {};

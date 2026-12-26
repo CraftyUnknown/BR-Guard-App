@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { CabTracker, cabDelay, parseCab, timeIn } from '../shared/cab.js';
+import { addTimes, CabTracker, cabDelay, parseCab } from '../shared/cab.js';
 import { SignalKeys } from '../shared/signal.js';
 
 const words = JSON.parse(readFileSync(new URL('./fixtures/cab.json', import.meta.url)));
 const stops = [{ name: 'Leaton', time: 1070 }, { name: 'Kenwood Palace', time: 1081 }, { name: 'Belmond Green', time: 1090 }];
 
 test('reads the driver’s panel', () => {
-  const { box, spot, ...cab } = parseCab(words, stops);
+  const { box, times, ...cab } = parseCab(words, stops);
   assert.deepEqual(cab, { station: 'Kenwood Palace', unknown: null, missing: null, platforms: { 'Kenwood Palace': '2' }, standing: false, arrival: 1081, departure: 1082, expected: 1082, clock: 1082 });
   assert.ok(box.x0 > 90 && box.x1 < 910 && box.y0 > 290 && box.y1 < 670);
   assert.equal(parseCab(words, [stops[0]]).unknown, 'Kenwood Palace');
@@ -20,11 +20,10 @@ test('reads the driver’s panel', () => {
 test('finds the panel anywhere on the screen, not the clock in the top bar', () => {
   const screen = JSON.parse(readFileSync(new URL('./fixtures/cab-left.json', import.meta.url)));
   const line = [{ name: 'Hawley', time: 1290 }, { name: 'Fleetwood', time: 1293 }];
-  const { box, spot, ...cab } = parseCab(screen, line);
-  assert.deepEqual(cab, { station: 'Fleetwood', unknown: null, missing: null, platforms: { Fleetwood: '1' }, standing: false, arrival: null, departure: null, expected: null, clock: 1291 });
+  const { box, times, ...cab } = parseCab(screen, line);
+  assert.deepEqual(cab, { station: 'Fleetwood', unknown: null, missing: null, platforms: { Fleetwood: '1' }, standing: false, arrival: null, departure: 1293, expected: null, clock: 1291 });
   assert.ok(box.x0 > 340 && box.x1 < 680 && box.y0 > 960 && box.y1 < 1125, JSON.stringify(box));
-  assert.ok(spot.x0 < 592 && spot.x1 > 635 && spot.y0 < 1003 && spot.y1 > 1017 && spot.y1 < 1040, JSON.stringify(spot));
-  assert.equal(timeIn([{ text: '21:32', conf: 93, x0: 592, y0: 1003, x1: 635, y1: 1017 }, { text: '2', conf: 45, x0: 642, y0: 1003, x1: 658, y1: 1017 }]), 1292);
+  assert.ok(times.x0 < 592 && times.x1 > 658 && times.y0 < 1003 && times.y1 > 1105, JSON.stringify(times));
   const topBar = { text: '21:47:20', conf: 90, x0: 327, y0: 18, x1: 386, y1: 36 };
   assert.equal(parseCab([topBar, ...screen], line).clock, 1291);
 });
@@ -59,7 +58,7 @@ test('standing at a station: "Depart" is about this one, not the one below it', 
 const depart = JSON.parse(readFileSync(new URL('./fixtures/cab-depart.json', import.meta.url)));
 
 test('reads the panel of a train standing at Mereford', () => {
-  const { box, spot, ...cab } = parseCab(depart, [{ name: 'Mereford', time: 1326 }, { name: 'Langstead', time: 1330 }]);
+  const { box, times, ...cab } = parseCab(depart, [{ name: 'Mereford', time: 1326 }, { name: 'Langstead', time: 1330 }]);
   assert.deepEqual(cab, { station: 'Mereford', unknown: null, missing: null, platforms: { Mereford: '1', Langstead: '1' }, standing: true, arrival: null, departure: 1328, expected: null, clock: 1327 });
 });
 
@@ -84,10 +83,25 @@ test('a known station that the timetable lacks is offered after three readings',
 
 test('delay from the panel', () => {
   assert.equal(cabDelay({ expected: 1082, clock: 1078 }, 1081), 1);
+  assert.equal(cabDelay({ expected: 1342, clock: 1336 }, 1342, 1341), 1, '"Expt." is about the arrival');
+  assert.equal(cabDelay({ expected: 1342, clock: 1336, standing: true }, 1342, 1341), 0);
   assert.equal(cabDelay({ expected: null, clock: 1078 }, 1081), 0);
   assert.equal(cabDelay({ expected: null, clock: 1085 }, 1081), 4);
-  assert.equal(cabDelay({ expected: null, clock: 1085 }, 1081, true), 0);
+  assert.equal(cabDelay({ expected: null, clock: 1085 }, 1081, null, true), 0);
   assert.equal(cabDelay({ expected: 2, clock: 1439 }, 1439), 3);
+});
+
+const expt = JSON.parse(readFileSync(new URL('./fixtures/cab-expected.json', import.meta.url)));
+
+test('a red "Expt." sets the delay, even when a look misses it', () => {
+  const line = [{ name: 'Leaton', time: 1342 }, { name: 'Rowton', time: 1350 }];
+  const first = parseCab(expt.words, line);
+  assert.equal(first.arrival, null, 'the wide look misses it');
+  const cab = addTimes(first, expt.words, expt.closer, line);
+  assert.deepEqual([cab.arrival, cab.expected, cab.departure, cab.clock, cab.platforms.Leaton], [1341, 1342, 1342, 1336, '7']);
+  const t = new CabTracker();
+  const none = { ...cab, expected: null };
+  assert.deepEqual([cab, cab, none, none, cab, none, none, none, none, none].map((c) => t.add(c, line)?.delay), [undefined, 1, 1, 1, 1, 1, 1, undefined, undefined, 0]);
 });
 
 test('the arrival counts once it was read twice and fits the departure', () => {
@@ -104,7 +118,7 @@ test('needs repeated readings', () => {
   const cab = parseCab(words, stops);
   assert.equal(t.add(cab, stops), null);
   const { delay, departure } = t.add(cab, stops);
-  assert.deepEqual([delay, departure], [0, 1082], 'arrives late but leaves at the time the panel shows');
+  assert.deepEqual([delay, departure], [1, 1082]);
   assert.equal(t.add(null, stops), null);
   assert.equal(t.add(cab, stops), null);
 });
