@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseClick } from '../shared/auto.js';
+import { locateCards } from '../shared/locate.js';
 import { findAcceptButton, sameSpots } from '../shared/ocr-image.js';
 import { validateTicket } from '../shared/ticket.js';
 
@@ -51,4 +52,21 @@ test('notices when the ticket changed before the click', () => {
   for (let x = 8; x < 12; x++) b.pixels.set([255, 255, 255, 255], (8 * 40 + x) * 4);
   assert.ok(!sameSpots(a, b, spot));
   assert.ok(!sameSpots(a, b, []));
+});
+
+test('finds cards by colour in bright and dim pictures, and nothing else', () => {
+  const [w, h] = [1400, 640];
+  for (const light of [1, 0.75]) {
+    const px = new Uint8ClampedArray(w * h * 4).fill(40);
+    const fill = (rgb, x0, y0, x1, y1) => {
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) px.set([...rgb.map((v) => v * light), 255], (y * w + x) * 4);
+    };
+    fill([110, 125, 110], 900, 300, 1100, 500); // dimmed headrest
+    fill([95, 175, 98], 1090, 160, 1296, 208); // Accept Ticket
+    assert.deepEqual(locateCards(px, w, h), []);
+    fill([65, 152, 205], 500, 260, 685, 490);
+    fill([225, 230, 205], 220, 290, 480, 440);
+    const found = locateCards(px, w, h);
+    assert.deepEqual(found.map((c) => [c.kind, c.bright, Math.round(c.x0 / 10)]), [['card', false, 50], ['card', true, 22]]);
+  }
 });

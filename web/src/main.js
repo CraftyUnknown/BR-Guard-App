@@ -1,5 +1,6 @@
 import '@fontsource-variable/overpass';
 import './style.css';
+import { alertText, zoneShift } from '../../shared/time.js';
 import { showDriverAlerts, unlockSound } from './alerts.js';
 import { h, store, toast } from './dom.js';
 import { Connection, isApp, normaliseServer, serverAddress } from './net.js';
@@ -32,18 +33,19 @@ const connection = new Connection({
     room = next;
     online = true;
     setCurrentRoom(room);
-    if (before && role === 'guard' && !before.desktop.linked && room.desktop.linked) toast('Computer linked');
-    if (linkOnJoin && role === 'guard') {
+    const mine = role === 'guard' ? 'desktop' : 'cab';
+    if (before && !before[mine].linked && room[mine].linked) toast('Computer linked');
+    if (linkOnJoin) {
       act({ type: 'link', code: linkOnJoin });
       linkOnJoin = null;
     }
     if (screen === 'room') drawRoom();
     window.dispatchEvent(new Event('room-state'));
-    if (role === 'driver') showDriverAlerts(room.alerts, (id) => act({ type: 'ack', id }));
+    if (role === 'driver') showDriverAlerts(room.alerts, (id) => act({ type: 'ack', id }), zoneShift(room.clockOffset));
     else {
       for (const a of room.alerts) {
         if (a.from === 'driver' && !a.seen && !before?.alerts.some((b) => b.id === a.id)) {
-          toast(`Driver: ${a.text}`);
+          toast(`Driver: ${alertText(a, zoneShift(room.clockOffset))}`);
           act({ type: 'ack', id: a.id });
         }
       }
@@ -139,7 +141,7 @@ function home() {
   show(h('div.home', {},
     h('header', {}, h('h1', {}, 'BR Guard'), h('p', {}, 'Guard and driver, on the same timetable. A companion for British Railway on Roblox.')),
     isApp ? serverForm(needsServer) : null,
-    linkOnJoin ? h('p.banner.card', { role: 'status' }, 'Return to your room, or create one, as guard to link your computer.') : null,
+    linkOnJoin ? h('p.banner.card', { role: 'status' }, 'Join or create your room to link your computer.') : null,
     h('fieldset.roles', {}, h('legend', {}, 'You are the'),
       pick('guard', 'Guard', 'Send departures, set delays and check tickets'),
       pick('driver', 'Train driver', 'See the timetable and get the guard’s alerts')),

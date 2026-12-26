@@ -1,10 +1,11 @@
 import '@fontsource-variable/overpass';
 import QRCode from 'qrcode';
 import { chooseClick } from '../../shared/auto.js';
+import { CabTracker, parseCab } from '../../shared/cab.js';
 import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
-import { describeDelay, formatTime, ukToday } from '../../shared/time.js';
+import { describeDelay, formatTime, ukToday, zoneShift } from '../../shared/time.js';
 import { h, store, toast } from '../../web/src/dom.js';
 import { Connection, normaliseServer, serverAddress } from '../../web/src/net.js';
 import { frameFrom, warmUp } from '../../web/src/ocr.js';
@@ -14,22 +15,24 @@ import './desktop.css';
 const app = document.getElementById('app');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Clicking is always off after a start; only the harmless choices are remembered.
-const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', screen: '', ...store.get('desktop') };
+const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', follow: true, signal: true, screen: '', ...store.get('desktop') };
 Object.assign(config, { accept: false, reject: false, smartcard: false });
 
 let room = null;
+let role = 'desktop'; // 'desktop' beside the guard, 'cab' beside the driver
 let online = false;
 let screens = [];
 let verdict = { status: 'reading', reasons: ['No ticket checked yet'] };
 const log = [];
-const panel = { tariffs: {} };
+const panel = { tariffs: {}, seenAt: 0 };
 
 const anyAuto = () => config.accept || config.reject || config.smartcard;
-const remember = () => store.set('desktop', { trigger: config.trigger, screen: config.screen });
+const remember = () => store.set('desktop', { trigger: config.trigger, follow: config.follow, signal: config.signal, screen: config.screen });
 
 const connection = new Connection({
   joined(seat) {
     online = true;
+    role = seat.role;
     store.set('desktop-seat', seat);
     announce();
   },
@@ -56,19 +59,27 @@ const connection = new Connection({
   },
   other(msg) {
     if (msg.t === 'pair') drawPairing(msg.code);
+    if (msg.t === 'desktop-result') note(msg.text);
     if (msg.t === 'scan' && config.trigger === 'phone') check(msg.status);
   },
 });
 
 function announce() {
+  // Keys are only listened to while linked to the guard and switched on.
+  window.desktop.listen(!!store.get('desktop-seat') && role === 'desktop' && config.signal).catch((err) => {
+    console.error(err);
+    toast('The signal key cannot be read on this computer.', 'bad');
+  });
   window.desktop.arm(anyAuto());
-  connection.act({ type: 'auto', on: anyAuto() });
+  connection.act({ type: 'auto', on: role === 'cab' ? config.follow : anyAuto() });
 }
 
 function stopClicking() {
   Object.assign(config, { accept: false, reject: false, smartcard: false });
   announce();
 }
+
+window.desktop.onSignal(() => role === 'desktop' && config.signal && connection.act({ type: 'signal' }));
 
 window.desktop.onStop(() => {
   stopClicking();
@@ -91,7 +102,7 @@ async function drawPairing(code) {
     h('div.home', {},
       h('header', {}, h('h1', {}, 'BR Guard Desktop')),
       qr
-        ? h('section.pairing', {}, h('h2', {}, 'Link the guard’s phone'), h('p.hint', {}, 'In your room, tap “Link PC” and scan this code.'), qr, h('p', {}, 'Or type ', h('strong.pair-code', {}, code)))
+        ? h('section.pairing', {}, h('h2', {}, 'Link your phone'), h('p.hint', {}, 'In your room, as guard or driver, tap “Link PC” and scan this code.'), qr, h('p', {}, 'Or type ', h('strong.pair-code', {}, code)))
         : h('p.status.bad', {}, serverAddress() ? 'Not connected to the server.' : 'Set the server address to begin.'),
       h('details.server', { open: !qr }, h('summary', {}, 'Server address'),
         h('form', { onsubmit: (e) => {
@@ -112,42 +123,61 @@ function draw() {
   const next = room.stops[room.next];
   const option = (key, title, text) =>
     h('label.option', {},
-      h('input', { type: 'checkbox', checked: config[key], onchange: (e) => { config[key] = e.target.checked; announce(); draw(); } }),
+      h('input', { type: 'checkbox', checked: config[key], onchange: (e) => { config[key] = e.target.checked; remember(); announce(); draw(); } }),
       h('strong', {}, title), h('span', {}, text));
   const trigger = (value, text) =>
     h('label.option', {}, h('input', { type: 'radio', name: 'trigger', checked: config.trigger === value, onchange: () => { config.trigger = value; remember(); draw(); } }), h('strong', {}, text));
 
+  const screenPicker = () =>
+    screens.length > 1 ? h('select', { 'aria-label': 'Screen the game is on', onchange: (e) => { config.screen = e.target.value; remember(); } }, ...screens.map((s) => h('option', { value: s.id, selected: s.id === config.screen }, s.label))) : null;
+
+  const guardParts = () => [
+    h(`section.result.${verdict.status}`, { role: 'status' }, h('strong', {}, { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Waiting' }[verdict.status]), h('p', {}, verdict.reasons.join('. '))),
+    h('section', {}, h('h2', {}, 'Signal to driver'),
+      option('signal', 'Send “Depart” when I press Z or Y', 'Only while Roblox is in front, and not while you type in its chat. No other keys are recorded.')),
+    h('section', {}, h('h2', {}, 'Click for me'),
+      option('accept', 'Accept valid tickets', 'Presses “Accept Ticket”'),
+      option('reject', 'Reject invalid tickets', 'Clicks the item that is wrong'),
+      option('smartcard', 'Scan smartcards', 'Clicks the card so its details open'),
+      h('p.warning', {}, 'Automatic clicking may break Roblox’s or the game’s rules and could cost you your account. Press F8 to stop at any time. Doubtful tickets are always left to you.')),
+    h('section', {}, h('h2', {}, 'When to check'),
+      trigger('phone', 'When the phone has checked a ticket'),
+      trigger('watch', 'All the time, by watching this screen'),
+      screenPicker(),
+      h('button', { onclick: () => check(null, true) }, 'Check this screen now')),
+    h('section', {}, h('h2', {}, 'Recent'), log.length ? h('ol.log', {}, ...log.map((l) => h('li', {}, h('time', {}, l.at), l.text))) : h('p.hint', {}, 'Nothing yet')),
+  ];
+  const cabParts = () => [
+    h(`section.result.${config.follow && cabNote.ok ? 'valid' : 'reading'}`, { role: 'status' }, h('strong', {}, !config.follow ? 'Off' : cabNote.ok ? 'Following' : 'Looking'), h('p', {}, config.follow ? cabNote.text : 'The room is not updated from this screen')),
+    h('section', {}, h('h2', {}, 'Driver’s screen'),
+      option('follow', 'Update the room from this screen', 'Reads the next station, delay and platform from the panel at the bottom right of the game. Nothing is clicked.'),
+      screenPicker()),
+  ];
+
   app.replaceChildren(
     h('div.desk', {},
       h('header', {},
-        h('div', {}, h('strong', {}, `Linked to room ${room.code}`),
-          h('span', {}, next ? `Next: ${formatTime(next.time + room.delay)} ${next.name}. ${describeDelay(room.delay)}` : 'All stations called at')),
-        h('button.quiet', { onclick: () => { stopClicking(); connection.close(); store.set('desktop-seat', null); room = null; pair(); } }, 'Unlink')),
+        h('div', {}, h('strong', {}, `Linked to room ${room.code} as ${role === 'cab' ? 'driver' : 'guard'}`),
+          h('span', {}, next ? `Next: ${formatTime(next.time + next.delay + zoneShift(room.clockOffset))} ${next.name}${next.platform ? `, platform ${next.platform}` : ''}. ${describeDelay(next.delay)}` : 'All stations called at')),
+        h('button.quiet', { onclick: () => { connection.close(); store.set('desktop-seat', null); stopClicking(); room = null; pair(); } }, 'Unlink')),
       online ? null : h('p.banner.bad', {}, 'Connection lost. Reconnecting'),
-      h(`section.result.${verdict.status}`, { role: 'status' }, h('strong', {}, { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Waiting' }[verdict.status]), h('p', {}, verdict.reasons.join('. '))),
-      h('section', {}, h('h2', {}, 'Click for me'),
-        option('accept', 'Accept valid tickets', 'Presses “Accept Ticket”'),
-        option('reject', 'Reject invalid tickets', 'Clicks the item that is wrong'),
-        option('smartcard', 'Scan smartcards', 'Clicks the card so its details open'),
-        h('p.warning', {}, 'Automatic clicking may break Roblox’s or the game’s rules and could cost you your account. Press F8 to stop at any time. Doubtful tickets are always left to you.')),
-      h('section', {}, h('h2', {}, 'When to check'),
-        trigger('phone', 'When the phone has checked a ticket'),
-        trigger('watch', 'All the time, by watching this screen'),
-        screens.length > 1 ? h('select', { 'aria-label': 'Screen the game is on', onchange: (e) => { config.screen = e.target.value; remember(); } }, ...screens.map((s) => h('option', { value: s.id, selected: s.id === config.screen }, s.label))) : null,
-        h('button', { onclick: () => check(null, true) }, 'Check this screen now')),
-      h('section', {}, h('h2', {}, 'Recent'), log.length ? h('ol.log', {}, ...log.map((l) => h('li', {}, h('time', {}, l.at), l.text))) : h('p.hint', {}, 'Nothing yet')),
-    ),
+      ...(role === 'cab' ? cabParts() : guardParts())),
   );
 }
 
-function record(text) {
+function note(text) {
   log.unshift({ at: new Date().toTimeString().slice(0, 5), text });
   log.length = Math.min(log.length, 12);
+  if (room) draw();
+}
+
+function record(text) {
+  note(text);
   connection.act({ type: 'result', text });
 }
 
-/** Takes a picture of the game's screen, or returns null when no ticket is open on it. */
-async function snap() {
+/** Takes a picture of the game's screen. */
+async function capture() {
   const { width, height, bgra, mask } = await window.desktop.capture(config.screen);
   const rgba = new Uint8ClampedArray(bgra.length);
   for (let i = 0; i < bgra.length; i += 4) {
@@ -161,18 +191,26 @@ async function snap() {
   ctx.putImageData(new ImageData(rgba, width, height), 0, 0);
   if (mask) ctx.fillRect(mask.x, mask.y, mask.w, mask.h);
   const pixels = ctx.getImageData(0, 0, width, height).data;
-  const accept = findAcceptButton(pixels, width, height);
-  return accept && { canvas, pixels, width, height, accept };
+  return { canvas, pixels, width, height };
+}
+
+/** A picture with an open ticket on it, or null. */
+async function snap() {
+  const shot = await capture();
+  const accept = findAcceptButton(shot.pixels, shot.width, shot.height);
+  return accept && { ...shot, accept };
 }
 
 async function look() {
   const shot = await snap();
   if (!shot) return null;
-  const read = { ...(await readFrame(frameFrom(shot.canvas), room.stops)), accept: shot.accept };
+  const withPanel = Date.now() - panel.seenAt > 15_000;
+  const read = { ...(await readFrame(frameFrom(shot.canvas), room.stops, { withPanel })), accept: shot.accept };
+  if (Object.keys(read.panel.tariffs ?? {}).length) panel.seenAt = Date.now();
   if (read.panel.today) panel.today = read.panel.today;
   if (read.panel.returnsUntil) panel.returnsUntil = read.panel.returnsUntil;
   Object.assign(panel.tariffs, read.panel.tariffs);
-  const result = validateTicket(read.fields, { stops: room.stops, next: room.next, today: panel.today ?? ukToday(), returnsUntil: panel.returnsUntil, tariffs: panel.tariffs });
+  const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, today: panel.today ?? ukToday(), returnsUntil: panel.returnsUntil, tariffs: panel.tariffs });
   return { shot, read, result, id: JSON.stringify([read.fields, result.status]) };
 }
 
@@ -181,7 +219,7 @@ let done = { id: null, at: 0, tries: 0 };
 
 /** One full check: read, decide, make sure nothing changed, then click. */
 async function check(phoneStatus = null, manual = false) {
-  if (busy || !room) return;
+  if (busy || !room || role !== 'desktop') return;
   busy = true;
   const wanted = { ...config };
   try {
@@ -226,10 +264,56 @@ async function check(phoneStatus = null, manual = false) {
   }
 }
 
+let cabNote = { ok: false, text: 'Looking for the panel at the bottom right of the game' };
+let cabArea = null;
+let sent = { key: null, at: 0 };
+const cabTracker = new CabTracker();
+
+/** Reads the driver's panel: once found, only that corner of the screen is looked at. */
+async function followCab() {
+  try {
+    const { canvas, width, height } = await capture();
+    const frame = frameFrom(canvas);
+    const look = async (rect, target) => parseCab(await frame.ocr(rect, target, 'light'), room.stops);
+    let cab = null;
+    // The panel grows with the screen; its letters are read best at the size of a 1300 px high one.
+    const scale = 1300 / height;
+    if (cabArea) cab = await look(cabArea, (cabArea.x1 - cabArea.x0) * scale);
+    if (!cab) {
+      // The panel sits in the bottom right corner; the rest of the screen need not be read.
+      const corner = { x0: Math.floor(width * 0.45), y0: Math.floor(height * 0.35), x1: width, y1: height };
+      cab = await look(corner, (corner.x1 - corner.x0) * scale);
+    }
+    if (!room || role !== 'cab') return;
+    const { x0, y0, x1, y1, h: line } = cab?.box ?? {};
+    cabArea = cab && {
+      x0: Math.max(0, Math.floor(x0 - line * 3)), y0: Math.max(0, Math.floor(y0 - line * 2)),
+      x1: Math.min(width, Math.ceil(x1 + line * 3)), y1: Math.min(height, Math.ceil(y1 + line * 2)),
+    };
+    const before = cabNote.text;
+    if (!cab) cabNote = { ok: false, text: 'Looking for the panel at the bottom right of the game' };
+    else if (!cab.station) cabNote = { ok: false, text: `“${cab.unknown}” is not on this room’s timetable` };
+    const reading = cabTracker.add(cab, room.stops);
+    if (reading) {
+      const platform = reading.platforms[reading.station];
+      cabNote = { ok: true, text: `${reading.station}${platform ? `, platform ${platform}` : ''}. ${describeDelay(reading.delay)}` };
+      const key = JSON.stringify([reading.station, reading.delay, reading.platforms]);
+      if ((key !== sent.key || Date.now() - sent.at > 20_000) && connection.act({ type: 'cab', ...reading })) sent = { key, at: Date.now() };
+    }
+    if (before !== cabNote.text) draw();
+  } catch (err) {
+    console.error(err);
+    cabNote = { ok: false, text: err.message.replace(/^Error invoking.*?Error: /, '') };
+    draw();
+  }
+}
+
 (async function watch() {
   for (;;) {
-    if (room && online && config.trigger === 'watch') await check();
-    await wait(400);
+    const cab = role === 'cab';
+    if (room && online && cab && config.follow) await followCab();
+    else if (room && online && !cab && config.trigger === 'watch') await check();
+    await wait(cab ? 1000 : 120);
   }
 })();
 

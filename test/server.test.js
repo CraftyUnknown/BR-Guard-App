@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
+import { alertText } from '../shared/time.js';
 import { createServer } from '../server/index.js';
 
 const timetable = {
@@ -9,9 +10,11 @@ const timetable = {
   next: 1,
 };
 let app;
+// 16:52 in the UK; tests move it by hand
+let clock = Date.parse('2026-12-26T16:52:00Z');
 let url;
 before(async () => {
-  app = createServer();
+  app = createServer({ now: () => clock });
   await new Promise((r) => app.server.listen(0, r));
   url = `ws://localhost:${app.server.address().port}/ws`;
 });
@@ -33,7 +36,10 @@ async function client() {
     async until(fn) {
       for (;;) {
         while (queue.length) { const m = queue.shift(); if (fn(m)) return m; }
-        await new Promise((r) => (wake = r));
+        await new Promise((r, fail) => {
+          const timer = setTimeout(() => fail(new Error(`never arrived: ${fn}`)), 4000);
+          wake = () => { clearTimeout(timer); r(); };
+        });
       }
     },
   };
@@ -53,11 +59,11 @@ test('departure and delay reach the driver', async () => {
   const { guard, driver } = await pair();
   guard.act({ type: 'delay', minutes: 5, stop: 1 });
   guard.act({ type: 'delay', minutes: 1, stop: 1 });
-  let s = (await driver.until((m) => m.room?.delay === 6)).room;
-  assert.deepEqual(s.alerts.map((a) => a.text), ['Approx. 6 min late - 17:02 Freston Junction']);
+  let s = (await driver.until((m) => m.room?.stops[1].delay === 6)).room;
+  assert.deepEqual(s.alerts.map((a) => alertText(a, 0)), ['Approx. 6 min late - 17:02 Freston Junction']);
   guard.act({ type: 'depart', stop: 1 });
   s = (await driver.until((m) => m.room?.next === 2)).room;
-  assert.equal(s.alerts.at(-1).text, '17:02 Freston Junction - Depart');
+  assert.equal(alertText(s.alerts.at(-1), 0), '17:02 Freston Junction - Depart');
   driver.act({ type: 'ack', id: s.alerts.at(-1).id });
   s = (await guard.until((m) => m.room?.alerts.at(-1)?.seen)).room;
   assert.equal(s.alerts.at(-1).kind, 'depart');
@@ -95,8 +101,6 @@ test('a computer links by its code, gets scans, and can be unlinked', async () =
   const pc = await client();
   pc.send({ t: 'desktop' });
   const { code } = await pc.until((m) => m.t === 'pair');
-  driver.act({ type: 'link', code });
-  assert.equal((await driver.until((m) => m.t === 'error')).code, 'invalid');
   guard.act({ type: 'link', code: 'WRONG' });
   assert.equal((await guard.until((m) => m.t === 'error')).code, 'no_pair');
   guard.act({ type: 'link', code });
@@ -114,4 +118,95 @@ test('a computer links by its code, gets scans, and can be unlinked', async () =
   assert.equal((await pc.until((m) => m.t === 'error')).code, 'unlinked');
   pc.send({ t: 'join', role: 'desktop', code: seat.code, token: seat.token });
   assert.equal((await pc.until((m) => m.t === 'error')).code, 'unlinked');
+});
+
+test('a delay added at a later station leaves earlier ones alone', async () => {
+  const { guard, driver } = await pair();
+  guard.act({ type: 'delay', minutes: 5, stop: 2 });
+  let s = (await driver.until((m) => m.room?.stops[2].delay === 5)).room;
+  assert.deepEqual(s.stops.map((x) => x.delay), [0, 0, 5]);
+  assert.equal(alertText(s.alerts.at(-1), 0), 'Approx. 5 min late from 17:05 Leaton');
+  guard.act({ type: 'delay', minutes: 1, stop: 1 });
+  s = (await driver.until((m) => m.room?.stops[1].delay === 1)).room;
+  assert.deepEqual(s.stops.map((x) => x.delay), [0, 1, 6]);
+  assert.equal(s.alerts.filter((a) => !a.seen).length, 2);
+  guard.act({ type: 'timetable', ...timetable, stops: [timetable.stops[0], { name: 'Freston Junction', time: 1017 }, timetable.stops[2]] });
+  s = (await driver.until((m) => m.room?.stops[1].time === 1017)).room;
+  assert.deepEqual(s.stops.map((x) => x.delay), [0, 1, 6]);
+  guard.act({ type: 'delay', minutes: 0, reset: true, stop: 2 });
+  s = (await driver.until((m) => m.room?.stops[2].delay === 0)).room;
+  assert.deepEqual(s.stops.map((x) => x.delay), [0, 1, 0]);
+});
+
+test('stations are skipped once their minute is over, unless switched off or held', async () => {
+  const { guard, driver } = await pair();
+  const at = (hhmm) => { clock = Date.parse(`2026-12-26T${hhmm}:30Z`); app.rooms.tick(); };
+  const next = async () => { driver.send({ t: 'act', action: { type: 'ack', id: 0 } }); return (await driver.until((m) => m.t === 'state')).room; };
+  at('16:56');
+  assert.equal((await next()).next, 1, 'still there during its own minute');
+  guard.act({ type: 'delay', minutes: 2, stop: 1 });
+  await driver.until((m) => m.room?.stops[1].delay === 2);
+  at('16:58');
+  assert.equal((await next()).next, 1, 'waits for the delay');
+  at('16:59');
+  let s = await next();
+  assert.deepEqual([s.next, s.skipped], [2, true]);
+  at('17:30');
+  assert.equal((await next()).next, 2, 'the last station stays');
+  guard.act({ type: 'next', stop: 1 });
+  await driver.until((m) => m.room?.next === 1);
+  at('17:31');
+  assert.equal((await next()).next, 1, 'a station picked by hand is held');
+  guard.act({ type: 'autoNext', on: false });
+  await driver.until((m) => m.room?.autoNext === false);
+  at('17:32');
+  assert.equal((await next()).next, 1, 'switched off');
+  guard.act({ type: 'clock', time: 1010 });
+  s = (await driver.until((m) => m.room?.clockOffset)).room;
+  assert.equal(s.clockOffset, 1010 - 1052);
+  clock = Date.parse('2026-12-26T16:52:00Z');
+});
+
+test('the driver’s computer sets station, delay and platform', async () => {
+  const { guard, driver } = await pair();
+  const pc = await client();
+  pc.send({ t: 'desktop' });
+  driver.act({ type: 'link', code: (await pc.until((m) => m.t === 'pair')).code });
+  assert.equal((await pc.until((m) => m.t === 'joined')).role, 'cab');
+  const report = { type: 'cab', station: 'Leaton', delay: 2, platforms: { Leaton: '2', Elsewhere: '9' }, clock: 1012 };
+  pc.act(report);
+  let s = (await guard.until((m) => m.room?.next === 2)).room;
+  assert.deepEqual([s.stops[2].delay, s.stops[2].platform, s.stops[1].delay, s.followingCab], [2, '2', 0, true]);
+  assert.match(s.alerts.at(-1).text, /2 min late/);
+  // A person corrects the room: the same report again must not undo that.
+  guard.act({ type: 'next', stop: 1 });
+  await guard.until((m) => m.room?.next === 1);
+  pc.act(report);
+  s = (await guard.until((m) => m.t === 'state')).room;
+  assert.equal(s.next, 1);
+  pc.act({ ...report, station: 'Nowhere' });
+  assert.equal((await pc.until((m) => m.t === 'error')).code, 'invalid');
+  pc.act({ type: 'signal' });
+  assert.equal((await pc.until((m) => m.t === 'error')).code, 'forbidden');
+});
+
+test('the signal key departs the right station once', async () => {
+  const { guard, driver } = await pair();
+  const pc = await client();
+  pc.send({ t: 'desktop' });
+  guard.act({ type: 'link', code: (await pc.until((m) => m.t === 'pair')).code });
+  await pc.until((m) => m.t === 'joined');
+  const start = clock;
+  clock = Date.parse('2026-12-26T16:57:10Z');
+  app.rooms.tick();
+  await driver.until((m) => m.room?.skipped && m.room.next === 2).catch(() => {});
+  pc.act({ type: 'signal' });
+  pc.act({ type: 'signal' });
+  assert.match((await guard.until((m) => m.t === 'desktop-result')).text, /depart Freston Junction/);
+  const s = (await driver.until((m) => m.room?.alerts.some((a) => a.kind === 'depart'))).room;
+  assert.deepEqual([s.next, s.alerts.filter((a) => a.kind === 'depart').length], [2, 1]);
+  clock += 60_000;
+  pc.act({ type: 'signal' });
+  assert.match((await guard.until((m) => m.t === 'desktop-result')).text, /last station/);
+  clock = start;
 });

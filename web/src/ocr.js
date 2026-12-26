@@ -1,43 +1,54 @@
 import { registerPlugin } from '@capacitor/core';
-import { channelPass, isStruckOut, mergePasses, textColour, wordsFrom } from '../../shared/ocr-image.js';
+import { locateCards } from '../../shared/locate.js';
+import { channelPass, findAcceptButton, isStruckOut, lightText, mergePasses, textColour, wordsFrom } from '../../shared/ocr-image.js';
 import { mergeStops, parseTimetable } from '../../shared/timetable.js';
 import { isApp } from './net.js';
 
 // In the Android app, ML Kit does the reading; in a browser, Tesseract does.
 const NativeOcr = registerPlugin('Ocr');
-let workers = null;
+let pool = null;
 
-function getWorkers() {
-  workers ??= (async () => {
-    const { createWorker } = await import('tesseract.js');
+/** Several readers, so the cards on a ticket are read at the same time. */
+function getPool() {
+  pool ??= (async () => {
+    const { createWorker, createScheduler } = await import('tesseract.js');
     const base = new URL('./ocr', document.baseURI).href;
-    const make = async () => {
+    const scheduler = createScheduler();
+    const size = Math.max(2, Math.min(4, (navigator.hardwareConcurrency ?? 4) - 1));
+    const add = async () => {
       const w = await createWorker('eng', 1, { workerPath: `${base}/worker.min.js`, corePath: base, langPath: base, workerBlobURL: false });
       await w.setParameters({ tessedit_pageseg_mode: '11' });
-      return w;
+      scheduler.addWorker(w);
     };
-    const [grey, min] = await Promise.all([make(), make()]);
-    return { grey, min };
+    await add();
+    // The first reader is enough to start; the rest join as they get ready.
+    for (let i = 1; i < size; i++) add().catch(() => {});
+    return scheduler;
   })();
-  workers.catch(() => (workers = null));
-  return workers;
+  pool.catch(() => (pool = null));
+  return pool;
 }
 
 /** Starts loading the reader early so the first scan does not wait for it. */
-export const warmUp = () => (isApp ? Promise.resolve() : getWorkers().catch(() => {}));
+export const warmUp = () => (isApp ? Promise.resolve() : getPool().catch(() => {}));
 
 export function frameFrom(canvas) {
   const { width, height } = canvas;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   let pixels = null;
   const rgba = () => (pixels ??= ctx.getImageData(0, 0, width, height).data);
+  let accept;
   return {
     width,
     height,
+    passes: isApp ? ['grey'] : ['grey', 'min'], // ML Kit copes with coloured cards by itself
+    cards: () => locateCards(rgba(), width, height),
+    get accept() {
+      return (accept ??= { box: findAcceptButton(rgba(), width, height) }).box;
+    },
     struck: (box) => isStruckOut(rgba(), width, box),
     colourOf: (box) => textColour(rgba(), width, box),
     async ocr(rect, target, pass) {
-      if (isApp && pass === 'min') return [];
       const w = rect.x1 - rect.x0;
       const out = document.createElement('canvas');
       out.width = Math.max(1, Math.round(target));
@@ -50,11 +61,10 @@ export function frameFrom(canvas) {
         ({ words } = await NativeOcr.recognize({ image: out.toDataURL('image/jpeg', 0.9).split(',')[1] }));
       } else {
         const image = c.getImageData(0, 0, out.width, out.height);
-        const grey = channelPass(image.data, pass);
+        const grey = pass === 'light' ? lightText(image.data, out.width, out.height) : channelPass(image.data, pass);
         for (let i = 0, p = 0; p < grey.length; i += 4, p++) image.data[i] = image.data[i + 1] = image.data[i + 2] = grey[p];
         c.putImageData(image, 0, 0);
-        const worker = (await getWorkers())[pass];
-        words = wordsFrom((await worker.recognize(out, {}, { blocks: true, text: false })).data);
+        words = wordsFrom((await (await getPool()).addJob('recognize', out, {}, { blocks: true, text: false })).data);
       }
       const k = w / out.width;
       return words.map((o) => ({ ...o, x0: o.x0 * k + rect.x0, x1: o.x1 * k + rect.x0, y0: o.y0 * k + rect.y0, y1: o.y1 * k + rect.y0 }));
@@ -77,7 +87,7 @@ export async function canvasFromFile(file, max = 2900) {
 export async function readTimetable(file, known) {
   const frame = frameFrom(await canvasFromFile(file));
   const look = async (rect, target) => {
-    const passes = await Promise.all(['grey', 'min'].map((p) => frame.ocr(rect, target, p)));
+    const passes = await Promise.all(frame.passes.map((p) => frame.ocr(rect, target, p)));
     return parseTimetable(mergePasses(passes), known);
   };
   let rows = await look({ x0: 0, y0: 0, x1: frame.width, y1: frame.height }, 2200);

@@ -37,3 +37,32 @@ export function showDate(iso) {
 export function ukToday(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(now);
 }
+
+/** Minutes since midnight in the UK, which is the time the game's clock shows. */
+export function ukMinutes(now = Date.now()) {
+  const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now).split(':');
+  return +h * 60 + +m;
+}
+
+/**
+ * True once the clock has gone past a stop's departure minute. More than three hours past is
+ * taken as a different day or a wrong clock, not as a departure.
+ */
+export function isOver(stop, clock) {
+  const past = ((((clock - stop.time - (stop.delay ?? 0) + 720) % 1440) + 1440) % 1440) - 720;
+  return past >= 1 && past <= 180;
+}
+
+/**
+ * Minutes to add to a game time to get this device's own time. Rooms keep times as the game
+ * shows them; every screen converts, so guard and driver may be in different countries.
+ * clockOffset is how far the game's clock is ahead of UK time (normally 0).
+ */
+export function zoneShift(clockOffset = 0, now = new Date()) {
+  const local = now.getHours() * 60 + now.getMinutes();
+  const diff = local - ukMinutes(now) - clockOffset;
+  return ((((diff + 720) % 1440) + 1440) % 1440) - 720;
+}
+
+/** Alerts carry their time separately so that each device can show its own. */
+export const alertText = (alert, shift) => (alert.time === null || alert.time === undefined ? alert.text : alert.text.replace('{time}', formatTime(alert.time + shift)));

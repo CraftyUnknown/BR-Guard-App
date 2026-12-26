@@ -6,7 +6,7 @@ A companion for **British Railway** on Roblox. One person joins a room as **guar
 | --- | --- | --- |
 | Website | Everything for guard and driver, on any phone or computer | `web/`, served by `server/` |
 | Android app (APK) | The same, with faster on-device text reading (ML Kit) | `android/` |
-| Desktop companion | Links to the guard's phone by QR code, checks the ticket on screen and can click for you | `desktop/` |
+| Desktop companion | Links to a phone by QR code. Guard: checks the ticket on screen, can click for you, sends "Depart" on Z/Y. Driver: reads next station, delay and platform from the game | `desktop/` |
 
 ## 1. Put the website online
 
@@ -29,9 +29,23 @@ Under **Settings → Secrets and variables → Actions → Variables**, add `SER
 
 1. **Create a room:** choose your role, photograph the Schedule panel (or pick a screenshot), check the stations, choose the service type.
 2. **Share the room code** with your partner.
-3. **Tap a station** to add delay (−5, −1, +1, +5 or custom), send "Depart", or set it as the next stop. A delay moves every remaining station and shows in orange.
+3. **Tap a station** to add delay (−5, −1, +1, +5 or custom), send "Depart", or set it as the next stop. A delay counts from that station on, never for earlier ones, and shows in orange.
 4. **Check tickets** opens the camera. Fields it recognises get red boxes, and the result shows below.
-5. **Link PC** scans the QR code in BR Guard Desktop.
+5. **Link PC** scans the QR code in BR Guard Desktop. Guard and driver can each link their own computer.
+
+### Times and skipping stations
+
+- **Your time zone:** the game runs on UK time. The room keeps game times, and each device shows them in its own time zone. Only the timetable editor shows them as the game does.
+- **Skip to next station by time** (on by default) moves on once a station's departure minute, including its delay, is over. A station you set as next by hand stays until someone moves on.
+- **Clock:** if the game's clock differs from UK time, tap the clock above the stations and enter the game's time.
+
+### Driver's computer
+
+With the driver's PC linked, the panel at the bottom right of the game ("Stop at …") sets the next station, delay, platform and clock, and skipping by time pauses. Changes you make by hand stay until the panel shows something new. Station names must match the room's timetable.
+
+### Guard's signal key
+
+With the guard's PC linked, pressing **Z** or **Y** sends the driver "Depart" for the current station. It only counts while the Roblox window is in front and not while typing in the chat (opened with `/`). A second press within 30 seconds is ignored. The game still receives the key, and no other keys are recorded. On a Mac, allow *Accessibility*.
 
 ### How tickets are judged
 
@@ -62,4 +76,4 @@ cd desktop && npm ci && npm start
 npm run android:sync           # then open android/ in Android Studio
 ```
 
-`shared/` holds the logic used everywhere: reading timetables and tickets, judging them, choosing a click. `test/fixtures` is text-reader output captured from real game screens.
+`shared/` holds the logic used everywhere: reading timetables, tickets and the driver's panel, judging tickets, choosing a click. `test/fixtures` is text-reader output captured from real game screens.

@@ -11,13 +11,13 @@ const LABELS = {
 const TITLES = { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Scanning' };
 
 // What the game's info panel said last; kept between openings of the scanner.
-const panel = { today: null, returnsUntil: null, readAt: 0, tariffs: { anytime: true, offpeak: true, superoffpeak: true } };
+const panel = { today: null, returnsUntil: null, readAt: 0, seenAt: 0, tariffs: { anytime: true, offpeak: true, superoffpeak: true } };
 
 export function openScanner(getRoom, act) {
   let running = true;
   let stream = null;
   let region = null;
-  let count = 0;
+  let searched = 0;
   let photo = 0;
   let last = '';
   let reported = '';
@@ -68,17 +68,19 @@ export function openScanner(getRoom, act) {
     if (seen.today) Object.assign(panel, { today: seen.today, readAt: Date.now() });
     if (seen.returnsUntil) panel.returnsUntil = seen.returnsUntil;
     if (seen.tariffs) {
+      panel.seenAt = Date.now();
       Object.assign(panel.tariffs, seen.tariffs);
       drawTariffs();
     }
   }
 
   function judge(fields) {
-    const { stops, next } = getRoom();
+    const { stops, next, skipped } = getRoom();
     const fresh = Date.now() - panel.readAt < 15 * 60_000;
     return validateTicket(fields, {
       stops,
       next,
+      skipped,
       today: (fresh && panel.today) || ukToday(),
       returnsUntil: (fresh && panel.returnsUntil) || undefined,
       tariffs: panel.tariffs,
@@ -163,18 +165,20 @@ export function openScanner(getRoom, act) {
       }
       const { canvas, placed } = grab();
       try {
-        // Every few frames look at the whole picture again, to catch the info panel.
-        const read = await readFrame(frameFrom(canvas), getRoom().stops, count++ % 5 === 0 ? null : region);
+        // Searching the whole picture is slow, so with no card in view it is only done now and then.
+        const search = Date.now() - searched > 4000;
+        const read = await readFrame(frameFrom(canvas), getRoom().stops, { search, region: search ? null : region, withPanel: Date.now() - panel.seenAt > 15_000 });
+        if (search && !read.sure) searched = Date.now();
         if (!running) return;
         if (!still.hidden) continue;
         region = read.boxes.length ? read.region : null;
         learn(read.panel);
-        const fields = tracker.add(read.fields);
+        const fields = tracker.add(read.fields, read.sure);
         const result = judge(fields);
         drawBoxes(read.boxes, placed, result.wrong);
         const signature = JSON.stringify(result);
-        // Only commit to a verdict once two frames in a row agree on it.
-        const firm = result.status === 'reading' || result.status === 'check' || signature === last;
+        // A clear reading counts at once; otherwise two frames in a row must agree.
+        const firm = result.status === 'reading' || result.status === 'check' || read.sure || signature === last;
         last = signature;
         if (firm) report(result, fields);
         show(firm ? result : { status: 'reading', reasons: ['Hold steady'] }, fields);

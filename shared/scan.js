@@ -1,7 +1,10 @@
 import { mergePasses } from './ocr-image.js';
 import { parseTicket } from './ticket.js';
 
-const PASSES = ['grey', 'min'];
+const BOTH = ['grey', 'min'];
+const clamp = ({ x0, y0, x1, y1 }, { width, height }) => ({
+  x0: Math.max(0, Math.floor(x0)), y0: Math.max(0, Math.floor(y0)), x1: Math.min(width, Math.ceil(x1)), y1: Math.min(height, Math.ceil(y1)),
+});
 
 /** The area around recognised ticket fields, grown over neighbouring text on the same cards. */
 export function cardRegion(words, boxes, width, height) {
@@ -34,7 +37,7 @@ export function cardRegion(words, boxes, width, height) {
 }
 
 /** Takes one more, tighter look at the card or details panel when a single small line was missed. */
-async function fillGaps(result, look, stops, { width, height, colourOf }) {
+async function fillGaps(result, look, stops, frame) {
   const { fields, boxes } = result;
   const areas = [];
   const title = boxes.find((b) => b.key === 'card');
@@ -54,8 +57,8 @@ async function fillGaps(result, look, stops, { width, height, colourOf }) {
     }
   }
   for (const [keys, r] of areas) {
-    const rect = { x0: Math.max(0, Math.floor(r.x0)), y0: Math.max(0, Math.floor(r.y0)), x1: Math.min(width, Math.ceil(r.x1)), y1: Math.min(height, Math.ceil(r.y1)) };
-    const more = parseTicket(await look(rect, Math.min(1400, Math.max(700, (rect.x1 - rect.x0) * 2.4))), stops, colourOf);
+    const rect = clamp(r, frame);
+    const more = parseTicket(await look(rect, Math.min(1400, Math.max(700, (rect.x1 - rect.x0) * 2.4))), stops, frame.colourOf);
     for (const key of keys) {
       if (fields[key] !== undefined || more.fields[key] === undefined) continue;
       fields[key] = more.fields[key];
@@ -65,23 +68,75 @@ async function fillGaps(result, look, stops, { width, height, colourOf }) {
   return result;
 }
 
+/** The info panel hangs under the Accept button, along the right edge, down to the bottom. */
+function panelArea({ x0, y0, x1, y1 }, frame) {
+  const h = y1 - y0;
+  return clamp({ x0: x0 - h * 0.2, y0: y1 + h * 1.5, x1: x1 + h * 0.4, y1: frame.height }, frame);
+}
+
+/** Quick way: cards found by colour, each read once, all at the same time. */
+async function readCards(frame, stops, withPanel) {
+  const cards = frame.cards();
+  if (!cards.length) return null;
+  const jobs = cards.map((c) => {
+    const w = c.x1 - c.x0;
+    if (c.kind === 'smartcard') {
+      // Once scanned, its Ticket Details open below and to the right.
+      return frame.ocr(clamp({ x0: c.x0, y0: c.y0 - w * 0.02, x1: c.x0 + w * 2.15, y1: c.y1 + w * 1.05 }, frame), 1200, 'min');
+    }
+    const wide = w > (c.y1 - c.y0) * 1.2;
+    const pad = w * (wide ? 0.1 : 0.02); // the header of a wide ticket is missed when cut too close
+    return frame.ocr(clamp({ x0: c.x0 - pad, y0: c.y0 - pad, x1: c.x1 + pad, y1: c.y1 + pad }, frame), wide ? 900 : 850, c.bright ? 'grey' : 'min');
+  });
+  if (withPanel && frame.accept) {
+    const area = panelArea(frame.accept, frame);
+    if (area.y1 - area.y0 > 20) jobs.push(frame.ocr(area, 750, 'grey'));
+  }
+  const result = parseTicket((await Promise.all(jobs)).flat(), stops, frame.colourOf);
+  const { fields } = result;
+  const smartcard = cards.find((c) => c.kind === 'smartcard');
+  if (smartcard) {
+    // Its colour already gives it away, whether or not the lettering was read.
+    fields.smartcardSeen = true;
+    if (!fields.kind && !result.boxes.some((b) => b.key === 'smartcard')) {
+      const { x0, y0, x1, y1 } = smartcard;
+      result.boxes.push({ key: 'smartcard', x0, y0, x1, y1, conf: 100 });
+    }
+  }
+  return fields.type || fields.from || fields.card || fields.smartcardSeen ? result : null;
+}
+
 /**
- * Reads one frame. `frame.ocr(rect, targetWidth, pass)` resolves to words in frame coordinates.
- * The first look finds the cards; a second, enlarged look reads their small print.
- * Passing the previous frame's region skips the first look, which keeps the live view quick.
+ * Reads one frame. The frame offers:
+ *   cards()                       bright cards found by colour (see locate.js)
+ *   accept                        the Accept button's box, or null
+ *   ocr(rect, targetWidth, pass)  resolves to words in frame coordinates
+ *   passes                        the passes worth making when searching (default both)
+ * Options: withPanel also reads the info panel; search allows the slow look over the whole
+ * picture when no card was found; region is where that search found a ticket last time.
+ * In the result, `sure` means every field was read with high confidence.
  */
-export async function readFrame(frame, stops, region = null) {
+export async function readFrame(frame, stops, { withPanel = true, search = true, region = null } = {}) {
+  const look = async (rect, target) => mergePasses(await Promise.all((frame.passes ?? BOTH).map((p) => frame.ocr(rect, target, p))));
+  const finish = async (result, area = null) => {
+    await fillGaps(result, look, stops, frame);
+    return { ...result, region: area, sure: result.boxes.length > 0 && result.boxes.every((b) => b.conf >= 80) };
+  };
+
+  const quick = await readCards(frame, stops, withPanel);
+  if (quick) return finish(quick);
+  if (!region && !search) return { fields: {}, boxes: [], panel: {}, region: null, sure: false };
+
   const { width, height } = frame;
-  const look = async (rect, target) => mergePasses(await Promise.all(PASSES.map((p) => frame.ocr(rect, target, p))));
   let words = [];
   if (!region) {
     words = await look({ x0: 0, y0: 0, x1: width, y1: height }, Math.min(width, 2200));
     const first = parseTicket(words, stops, frame.colourOf);
     region = cardRegion(words, first.boxes, width, height);
-    if (!region || region.x1 - region.x0 > width * 0.75) return { ...(await fillGaps(first, look, stops, frame)), region: null };
+    if (!region || region.x1 - region.x0 > width * 0.75) return finish(first);
   }
   const zoomed = await look(region, Math.min(2200, Math.round((region.x1 - region.x0) * 2.2)));
   const outside = words.filter((w) => w.x1 < region.x0 || w.x0 > region.x1 || w.y1 < region.y0 || w.y0 > region.y1);
-  const result = await fillGaps(parseTicket([...zoomed, ...outside], stops, frame.colourOf), look, stops, frame);
-  return { ...result, region: cardRegion(zoomed, result.boxes, width, height) };
+  const result = parseTicket([...zoomed, ...outside], stops, frame.colourOf);
+  return finish(result, cardRegion(zoomed, result.boxes, width, height));
 }

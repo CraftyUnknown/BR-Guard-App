@@ -82,7 +82,7 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
 
   review.append(
     h('h2', {}, 'Stations'),
-    h('p.hint', {}, 'Mark the next station with the dot on the left. Fix anything that was misread.'),
+    h('p.hint', {}, 'Mark the next station with the dot on the left. Fix anything that was misread. Times here are as shown in the game; the room converts them to your time zone.'),
     list,
     h('datalist', { id: 'stations' }, ...knownStations().map((s) => h('option', { value: s }))),
     h('button.quiet', { type: 'button', onclick: () => { stops.push({ name: '', time: null }); draw(); list.lastChild.querySelector('.name').focus(); } }, 'Add a station'),

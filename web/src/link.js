@@ -12,12 +12,12 @@ export function linkCode(text) {
 }
 
 /** Scans the QR code shown by BR Guard Desktop. */
-export function openLinkDialog(act) {
+export function openLinkDialog(act, guard = true) {
   let stream = null;
   let running = true;
   const video = h('video.qr-video', { playsInline: true, muted: true, autoplay: true });
   const input = h('input', { placeholder: 'Code under the QR', maxLength: 10, autocapitalize: 'characters', autocomplete: 'off', spellcheck: false, 'aria-label': 'Computer code', required: true });
-  const note = h('p.hint', {}, 'Open BR Guard Desktop on the computer that runs the game, then point the camera at its code.');
+  const note = h('p.hint', {}, `Open BR Guard Desktop on the computer you play on, then point the camera at its code. It can then ${guard ? 'check tickets on that screen' : 'read your next station, delay and platform from that screen'}.`);
 
   const dialog = openDialog((close) => [
     h('h2', {}, 'Link PC'),

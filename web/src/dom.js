@@ -23,7 +23,7 @@ export function toast(text, kind = 'info') {
 export function openDialog(build, className = '') {
   const dialog = h('dialog', { className });
   const close = () => dialog.close();
-  dialog.append(...[build(close)].flat());
+  dialog.append(...[build(close)].flat().filter(Boolean));
   dialog.addEventListener('close', () => dialog.remove());
   dialog.addEventListener('click', (e) => e.target === dialog && close());
   document.body.append(dialog);

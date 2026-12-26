@@ -1,9 +1,15 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { SERVICE_TYPES } from '../shared/timetable.js';
-import { describeDelay, formatTime } from '../shared/time.js';
+import { describeDelay, isOver, ukMinutes } from '../shared/time.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROLES = ['guard', 'driver'];
+/** Each of them can link one computer: the guard's checks tickets, the driver's reads the cab screen. */
+export const COMPUTER_OF = { guard: 'desktop', driver: 'cab' };
+const COMPUTERS = Object.values(COMPUTER_OF);
+const CAB_FRESH = 60_000;
+/** Guards often signal twice; the second one must not depart the following station. */
+const SIGNAL_GAP = 30_000;
 const ROOM_TTL = 12 * 3600_000;
 const MAX_ROOMS = 5000;
 
@@ -24,7 +30,7 @@ function cleanTimetable({ service, stops, next }) {
     const name = cleanText(s?.name, 40);
     if (!name) throw invalid('Every station needs a name.');
     if (!Number.isInteger(s.time) || s.time < 0 || s.time > 1439) throw invalid(`${name} needs a departure time.`);
-    return { name, time: s.time };
+    return { name, time: s.time, delay: 0, platform: null };
   });
   const index = Number.isInteger(next) && next >= 0 && next < cleaned.length ? next : 0;
   return { service, stops: cleaned, next: index };
@@ -43,33 +49,79 @@ export class Rooms {
     let code;
     do code = Array.from({ length: 5 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
     while (this.rooms.has(code));
-    const room = { code, ...clean, delay: 0, alerts: [], nextAlertId: 1, tokens: {}, online: {}, touched: this.now() };
+    const room = { code, ...clean, autoNext: true, clockOffset: 0, skipped: false, held: null, computerAuto: {}, cab: { at: 0, station: null, delay: null }, alerts: [], nextAlertId: 1, tokens: {}, online: {}, touched: this.now() };
     this.rooms.set(code, room);
     return { room, token: this.#seat(room, role) };
   }
 
   /** A role is held by one person; it can be taken over only while they are disconnected. */
   join(code, role, token) {
-    if (!ROLES.includes(role) && role !== 'desktop') throw invalid('Choose guard or driver.');
+    if (!ROLES.includes(role) && !COMPUTERS.includes(role)) throw invalid('Choose guard or driver.');
     const room = this.rooms.get(cleanText(code, 10).toUpperCase());
     if (!room) throw new RoomError('no_room', 'No room has that code. Check it and try again.');
     room.touched = this.now();
     if (token && room.tokens[role] === token) return { room, token };
-    if (role === 'desktop') throw new RoomError('unlinked', 'This computer is no longer linked. Scan the code again.');
+    if (COMPUTERS.includes(role)) throw new RoomError('unlinked', 'This computer is no longer linked. Scan the code again.');
     if (room.online[role]) throw new RoomError('taken', `Someone is already the ${role} in this room.`);
     return { room, token: this.#seat(room, role) };
   }
 
-  /** Links a computer to the room; replaces any computer linked before. */
-  linkDesktop(room) {
+  /** Links a computer to the room; replaces the one linked before. */
+  linkComputer(room, computer) {
     room.touched = this.now();
-    room.desktopAuto = false;
-    return this.#seat(room, 'desktop');
+    delete room.computerAuto[computer];
+    return this.#seat(room, computer);
   }
 
-  unlinkDesktop(room) {
-    delete room.tokens.desktop;
-    room.desktopAuto = false;
+  unlinkComputer(room, computer) {
+    delete room.tokens[computer];
+    delete room.computerAuto[computer];
+  }
+
+  /**
+   * What the driver's screen shows. Only changes against the last report count, so anything
+   * a person sets in between is not overwritten by the same report arriving again.
+   */
+  syncCab(room, { station, delay, platforms, clock }) {
+    const index = room.stops.findIndex((s) => s.name === station);
+    if (index < 0 || !Number.isInteger(delay) || delay < 0 || delay > 720) throw invalid('That station is not on the timetable.');
+    room.touched = room.cab.at = this.now();
+    if (Number.isInteger(clock) && clock >= 0 && clock < 1440) {
+      const offset = ((clock - ukMinutes(this.now()) + 720 + 1440) % 1440) - 720;
+      if (Math.abs(offset - room.clockOffset) > 1) room.clockOffset = offset;
+    }
+    for (const s of room.stops) {
+      const p = platforms?.[s.name];
+      if (/^\d{1,2}[A-Z]?$/.test(p ?? '')) s.platform = p;
+    }
+    const moved = room.cab.station !== station;
+    if (moved && room.next !== index) this.#moveTo(room, index);
+    // Right station confirmed by the driver's screen: no longer a guess by the clock.
+    if (moved) room.skipped = false;
+    if (moved || room.cab.delay !== delay) {
+      const change = delay - room.stops[index].delay;
+      if (change) {
+        for (const s of room.stops.slice(index)) s.delay = Math.max(-60, Math.min(720, s.delay + change));
+        this.#alert(room, 'driver', 'delay', `${describeDelay(delay)} - {time} ${station}`, { stop: index, time: room.stops[index].time + delay });
+      }
+    }
+    Object.assign(room.cab, { station, delay });
+  }
+
+  /** The guard pressed the signal key in the game. Returns what to tell them, or null for a repeat. */
+  signal(room) {
+    if (this.now() - (room.departed ?? 0) < SIGNAL_GAP) return null;
+    let index = room.next;
+    if (room.skipped && index > 0) {
+      // The clock moved on by itself. The train is at whichever departure is closer to now.
+      const clock = ukMinutes(this.now()) + room.clockOffset;
+      const away = (s) => Math.abs(((((clock - s.time - s.delay + 720) % 1440) + 1440) % 1440) - 720);
+      if (away(room.stops[index - 1]) <= away(room.stops[index])) index--;
+    }
+    const s = room.stops[index];
+    if (!s || index === room.stops.length - 1) return 'Signal heard, but this is the last station';
+    this.act(room, 'guard', { type: 'depart', stop: index });
+    return `Driver told to depart ${s.name}`;
   }
 
   #seat(room, role) {
@@ -91,19 +143,22 @@ export class Rooms {
     switch (action?.type) {
       case 'delay': {
         if (!Number.isInteger(action.minutes)) throw invalid('Enter whole minutes.');
-        const delay = action.reset ? 0 : Math.max(-60, Math.min(720, room.delay + action.minutes));
-        if (delay === room.delay) return;
-        room.delay = delay;
-        const name = Number.isInteger(action.stop) ? room.stops[action.stop]?.name : null;
-        const at = name ? ` - ${formatTime(room.stops[action.stop].time + delay)} ${name}` : '';
-        this.#alert(room, role, 'delay', `${describeDelay(delay)}${at}`);
+        const first = stop();
+        // A delay picked up at one station carries on to every later one, never to earlier ones.
+        const later = room.stops.slice(action.stop);
+        const before = later.map((s) => s.delay);
+        for (const s of later) s.delay = action.reset ? 0 : Math.max(-60, Math.min(720, s.delay + action.minutes));
+        if (later.every((s, i) => s.delay === before[i])) return;
+        const at = `{time} ${first.name}`;
+        this.#alert(room, role, 'delay', action.stop > room.next ? `${describeDelay(first.delay)} from ${at}` : `${describeDelay(first.delay)} - ${at}`, { stop: action.stop, time: first.time + first.delay });
         return;
       }
       case 'depart': {
         guardOnly();
         const s = stop();
-        this.#alert(room, role, 'depart', `${formatTime(s.time + room.delay)} ${s.name} - Depart`);
-        room.next = action.stop + 1;
+        this.#alert(room, role, 'depart', `{time} ${s.name} - Depart`, { time: s.time + s.delay });
+        this.#moveTo(room, action.stop + 1);
+        room.departed = this.now();
         return;
       }
       case 'message': {
@@ -115,10 +170,21 @@ export class Rooms {
       }
       case 'next':
         stop();
-        room.next = action.stop;
+        this.#moveTo(room, action.stop);
+        // Picked by hand: stay here until someone moves on, even if its time is over.
+        room.held = action.stop;
         return;
+      case 'autoNext':
+        room.autoNext = action.on === true;
+        room.held = null;
+        return;
+      case 'clock': {
+        if (!Number.isInteger(action.time) || action.time < 0 || action.time > 1439) throw invalid('Enter the time as 16:52.');
+        room.clockOffset = ((action.time - ukMinutes(this.now()) + 720 + 1440) % 1440) - 720;
+        return;
+      }
       case 'timetable':
-        Object.assign(room, cleanTimetable(action));
+        this.#replaceTimetable(room, cleanTimetable(action));
         this.#alert(room, role, 'timetable', 'Timetable updated');
         return;
       case 'ack': {
@@ -131,19 +197,63 @@ export class Rooms {
     }
   }
 
-  #alert(room, from, kind, text) {
+  #moveTo(room, index) {
+    room.next = index;
+    room.skipped = false;
+    room.held = null;
+  }
+
+  /** Keeps the delays already set when names, times or stops are corrected. */
+  #replaceTimetable(room, clean) {
+    let delay = 0;
+    for (const s of clean.stops) {
+      const old = room.stops.find((o) => o.name === s.name);
+      s.platform = old?.platform ?? null;
+      delay = old?.delay ?? delay;
+      s.delay = delay;
+    }
+    const same = room.stops[room.next]?.name === clean.stops[clean.next].name;
+    Object.assign(room, { service: clean.service, stops: clean.stops });
+    if (same) room.next = clean.next;
+    else this.#moveTo(room, clean.next);
+  }
+
+  #cabFresh(room) {
+    return !!room.online.cab && this.now() - room.cab.at < CAB_FRESH;
+  }
+
+  /** Moves on from stations whose minute is over. Returns the rooms that changed. */
+  tick() {
+    const changed = [];
+    for (const room of this.rooms.values()) {
+      if (!room.autoNext || room.held === room.next || (!room.online.guard && !room.online.driver)) continue;
+      // The driver's own screen knows better than the clock.
+      if (this.#cabFresh(room)) continue;
+      const clock = ukMinutes(this.now()) + room.clockOffset;
+      const start = room.next;
+      // The last station stays: there is nothing after it to move on to.
+      while (room.next < room.stops.length - 1 && isOver(room.stops[room.next], clock)) room.next++;
+      if (room.next === start) continue;
+      room.skipped = true;
+      changed.push(room);
+    }
+    return changed;
+  }
+
+  #alert(room, from, kind, text, { stop = null, time = null } = {}) {
     // Tapping +1 three times should leave one popup with the latest delay, not three.
-    if (kind === 'delay') room.alerts = room.alerts.filter((a) => a.seen || a.kind !== 'delay' || a.from !== from);
-    room.alerts.push({ id: room.nextAlertId++, from, kind, text, seen: false });
+    if (kind === 'delay') room.alerts = room.alerts.filter((a) => a.seen || a.kind !== 'delay' || a.from !== from || a.stop !== stop);
+    room.alerts.push({ id: room.nextAlertId++, from, kind, text, stop, time, seen: false });
     room.alerts = room.alerts.slice(-30);
   }
 
   view(room) {
-    const { code, service, stops, next, delay, alerts } = room;
+    const { code, service, stops, next, alerts, autoNext, clockOffset, skipped } = room;
     return {
-      code, service, stops, next, delay, alerts,
+      code, service, stops, next, alerts, autoNext, clockOffset, skipped,
       online: { guard: !!room.online.guard, driver: !!room.online.driver },
-      desktop: { linked: !!room.tokens.desktop, online: !!room.online.desktop, auto: !!room.desktopAuto },
+      ...Object.fromEntries(COMPUTERS.map((c) => [c, { linked: !!room.tokens[c], online: !!room.online[c], auto: !!room.computerAuto[c] }])),
+      followingCab: this.#cabFresh(room),
     };
   }
 
@@ -158,6 +268,10 @@ export class Rooms {
   }
 
   load(list) {
-    for (const room of list) this.rooms.set(room.code, { ...room, online: {} });
+    for (const { delay = 0, ...room } of list) {
+      // Rooms saved by an older version had one delay for the whole train.
+      const stops = room.stops.map((s) => ({ platform: null, delay, ...s }));
+      this.rooms.set(room.code, { autoNext: true, clockOffset: 0, skipped: false, held: null, computerAuto: {}, cab: { at: 0, station: null, delay: null }, ...room, stops, online: {} });
+    }
   }
 }
