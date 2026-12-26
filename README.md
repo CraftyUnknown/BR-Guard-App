@@ -33,7 +33,7 @@ The button on the start screen shows whether the server is online and how fast i
 
 - **Your time zone:** the game runs on UK time. The room keeps game times, and each device shows them in its own time zone. Only the timetable editor shows them as the game does.
 - **Skip to next station by time** (on by default) moves on once a station's departure minute, including its delay, is over. A station you set as next by hand stays until someone moves on.
-- **Clock:** if the game's clock differs from UK time, tap the clock above the stations and enter the game's time.
+- **Clock:** if the game's clock differs from UK time, tap the clock at the top and enter the game's time.
 
 ## Driver's computer
 

@@ -66,3 +66,11 @@ export function zoneShift(clockOffset = 0, now = new Date()) {
 
 /** Alerts carry their time separately so that each device can show its own. */
 export const alertText = (alert, shift) => (alert.time === null || alert.time === undefined ? alert.text : alert.text.replace('{time}', formatTime(alert.time + shift)));
+
+/** "in 4 min", "now" or "2 min ago" for a stop, by the game's clock. */
+export function untilStop(stop, clock) {
+  const left = ((((stop.time + (stop.delay ?? 0) - clock + 720) % 1440) + 1440) % 1440) - 720;
+  if (left === 0) return 'now';
+  const size = Math.abs(left) < 60 ? `${Math.abs(left)} min` : `${Math.floor(Math.abs(left) / 60)} h ${Math.abs(left) % 60} min`;
+  return left > 0 ? `in ${size}` : `${size} ago`;
+}

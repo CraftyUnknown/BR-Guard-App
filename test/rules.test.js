@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { TicketTracker, validateTicket } from '../shared/ticket.js';
-import { alertText, formatTime, isOver, parseTime, ukMinutes, zoneShift } from '../shared/time.js';
+import { alertText, formatTime, isOver, parseTime, ukMinutes, untilStop, zoneShift } from '../shared/time.js';
 import { mergeStops } from '../shared/timetable.js';
 
 const stops = ['A Town', 'B Town', 'C Town', 'D Town'].map((name) => ({ name }));
@@ -85,4 +85,12 @@ test('game times become device times', () => {
   else process.env.TZ = zone;
   assert.equal(alertText({ text: '{time} Leaton - Depart', time: 1430 }, 60), '00:50 Leaton - Depart');
   assert.equal(alertText({ text: 'Say {time}', time: null }, 60), 'Say {time}');
+});
+
+test('time left until a stop', () => {
+  assert.equal(untilStop({ time: 600, delay: 2 }, 598), 'in 4 min');
+  assert.equal(untilStop({ time: 600 }, 600), 'now');
+  assert.equal(untilStop({ time: 600 }, 603), '3 min ago');
+  assert.equal(untilStop({ time: 5 }, 1435), 'in 10 min');
+  assert.equal(untilStop({ time: 675 }, 600), 'in 1 h 15 min');
 });
