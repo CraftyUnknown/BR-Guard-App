@@ -1,6 +1,7 @@
 import '@fontsource-variable/overpass';
 import QRCode from 'qrcode';
 import { chooseClick } from '../../shared/auto.js';
+import { doorNotice, DoorTracker, findDoors } from '../../shared/doors.js';
 import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
 import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
@@ -164,7 +165,7 @@ function draw() {
   const cabParts = () => [
     h(`section.result.${config.follow && cabNote.ok ? 'valid' : 'reading'}`, { role: 'status' }, h('strong', {}, !config.follow ? 'Off' : cabNote.ok ? 'Following' : 'Looking'), h('p', {}, config.follow ? cabNote.text : 'The room is not updated from this screen')),
     h('section', {}, h('h2', {}, 'Driver’s screen'),
-      option('follow', 'Update the room from this screen', 'Reads the station, times, delay and platform from the “Stop at” or “Depart” panel, wherever it is on the screen. Nothing is clicked.'),
+      option('follow', 'Update the room from this screen', 'Reads the station, times, delay and platform from the “Stop at” or “Depart” panel, and whether the doors are open from their button. Nothing is clicked.'),
       option('add', 'Add missing stations to the timetable', 'When the panel shows a station that this room’s timetable lacks, it is added with its time and platform.'),
       screenPicker()),
     overlayPart(),
@@ -296,12 +297,34 @@ let looks = 0;
 let sent = { key: null, at: 0 };
 const cabTracker = new CabTracker();
 const added = new Set();
+const doorTracker = new DoorTracker();
+let doorBox = null;
+let notices = 0;
+let doors = { open: null, at: 0 };
+
+/** Tells the room whether the train's doors are open: from the button in the driver's bar, else from the notice above. */
+async function followDoors({ pixels, width, height }, frame) {
+  let found = null;
+  if (doorBox) {
+    const near = doorBox.y1 - doorBox.y0;
+    found = findDoors(pixels, width, height, { x0: Math.max(0, doorBox.x0 - near), y0: Math.max(0, doorBox.y0 - near), x1: Math.min(width, doorBox.x1 + near), y1: Math.min(height, doorBox.y1 + near) });
+  }
+  found ??= findDoors(pixels, width, height);
+  doorBox = found?.box ?? null;
+  const open = found ? doorTracker.icon(found.open)
+    : doorTracker.notice(doorNotice(await frame.ocr({ x0: Math.floor(width * 0.3), y0: 0, x1: Math.ceil(width * 0.7), y1: Math.ceil(height * 0.25) }, [1000, 1200, 800][notices++ % 3], 'light')));
+  if (!room || role !== 'cab' || (open === doors.open && Date.now() - doors.at < 20_000)) return;
+  if (connection.act({ type: 'doors', open })) doors = { open, at: Date.now() };
+}
 
 /** Reads the driver's panel: once found, only that part of the screen is looked at. */
 async function followCab() {
   try {
-    const { canvas, width, height } = await capture();
+    const shot = await capture();
+    const { canvas, width, height } = shot;
     const frame = frameFrom(canvas);
+    await followDoors(shot, frame);
+    if (!room) return;
     const known = [...STATIONS, ...DEPOTS];
     const look = async (rect, target) => {
       const words = await frame.ocr(rect, target, 'light');
@@ -338,7 +361,7 @@ async function followCab() {
     const reading = cabTracker.add(cab, room.stops);
     if (reading) {
       const platform = reading.platforms[reading.station];
-      cabNote = { ok: true, text: `${cab.standing ? 'Standing at ' : ''}${reading.station}${platform ? `, platform ${platform}` : ''}. ${cab.standing ? `Departs ${formatTime(reading.departure ?? stop.time)}. ` : ''}${describeDelay(reading.delay)}` };
+      cabNote = { ok: true, text: `${cab.standing ? 'Standing at ' : ''}${reading.station}${platform ? `, platform ${platform}` : ''}. ${cab.standing ? `Departs ${formatTime(reading.departure ?? room.stops.find((s) => s.name === reading.station).time)}. ` : ''}${describeDelay(reading.delay)}` };
       const key = JSON.stringify([reading.station, reading.delay, reading.platforms, reading.arrival, reading.departure]);
       if ((key !== sent.key || Date.now() - sent.at > 20_000) && connection.act({ type: 'cab', ...reading })) sent = { key, at: Date.now() };
     }

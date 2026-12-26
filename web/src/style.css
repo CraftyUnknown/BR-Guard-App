@@ -72,6 +72,8 @@ input[type=radio] { accent-color: var(--yellow); width: 22px; height: 22px; marg
 .edit-stops .arrival { grid-column: 2 / 4; grid-row: 2; display: flex; align-items: center; gap: .6rem; color: var(--muted); }
 .edit-stops .passes ~ .arrival { grid-row: 3; }
 .edit-stops .arrival .time { width: 5.2rem; min-height: 40px; }
+.edit-stops .suggest { grid-column: 2 / 4; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .5rem; color: var(--muted); }
+.edit-stops .suggest button { min-height: 40px; padding: .2rem .8rem; }
 .edit-stops .missing { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
 .next-pick { display: grid; place-items: center; width: 34px; height: 48px; }
 
@@ -210,6 +212,11 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
 .toast.bad { background: #ffd9d0; }
 
 .platform { display: inline-block; padding: .22em .45em .12em; font-size: .55em; font-weight: 700; line-height: 1; vertical-align: .22em; white-space: nowrap; border: 2px solid currentColor; border-radius: 6px; }
+/* Same colours as the door button in the game */
+.doors { display: flex; align-items: center; gap: .6rem; min-height: 44px; padding: 0 1rem 0 .8rem; border-radius: 22px; background: #4a4c5c; color: #fff; font-weight: 700; }
+.doors.open { background: #9999ff; color: #0d1b2a; }
+.doors i { display: flex; gap: 2px; }
+.doors b { width: 10px; height: 20px; border: solid currentColor; border-width: 3px 2px 8px; border-radius: 2px; }
 .following { color: var(--yellow); font-weight: 600; }
 
 /* Server status */

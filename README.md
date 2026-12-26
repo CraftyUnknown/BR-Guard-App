@@ -16,7 +16,7 @@ It works on the website and in the Android app. The desktop app is an optional e
 
 ## Playing together
 
-1. **Create a room:** choose your role, photograph the game's Schedule panel or the timetable on the driver's screen (or pick a screenshot), check the stations and choose the service type. Platforms and separate arrival times on the driver's timetable are read too. Stations the train only passes are listed smaller and never become the next station.
+1. **Create a room:** choose your role, photograph the game's Schedule panel or the timetable on the driver's screen (or pick a screenshot), check the stations and choose the service type. Names are compared with the game's stations: clear matches are filled in, and for the rest you get suggestions to tap. Platforms and separate arrival times on the driver's timetable are read too. Stations the train only passes are listed smaller and never become the next station.
 2. **Share the room code:** tap it to show a QR code. Your partner scans it or types the code, and joins in the other role. Others can join as passengers.
 3. **Tap a station** to add a delay, send "Depart", or set it as the next stop. A delay counts from that station on, never for earlier ones, and shows in orange.
 4. **Check tickets** opens the camera. Recognised fields get red boxes, and the result shows below.
@@ -86,6 +86,8 @@ The button on the start screen shows whether the server is online and how fast i
 ## Driver's computer
 
 With the driver's PC linked, the "Stop at …" panel sets the next station, its arrival time, delay (from the red "Expt." time), platform and clock, and skipping by time pauses. While the train stands at a station, the panel's "Depart" part gives the departure time and delay, and corrects a departure that was misread from the timetable. The panel can be anywhere on the screen. Changes you make by hand stay until the panel shows something new. A station the timetable lacks is added with its time and platform; switch that off with "Add missing stations to the timetable".
+
+Above the stations, everyone in the room sees **Doors open** or **Doors closed**. This comes from the door button at the bottom of the driver's screen, or from the "Doors open" and "Close doors" notices while that button is not visible.
 
 ## Overlay
 

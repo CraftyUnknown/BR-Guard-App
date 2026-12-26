@@ -72,6 +72,7 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
       !room.online[other] ? h('p.banner', { role: 'status' }, guard ? 'The driver is not connected. Alerts will wait for them.' : `Waiting for the guard. Share room code ${room.code}.`) : null,
     notice,
     h('div.line-tools', {},
+      typeof room.doors === 'boolean' ? h(`p.doors${room.doors ? '.open' : ''}`, { role: 'status' }, h('i', { 'aria-hidden': 'true' }, h('b'), h('b')), room.doors ? 'Doors open' : 'Doors closed') : null,
       passenger ? null : h('label.auto-next', {},
         h('input', { type: 'checkbox', checked: room.autoNext, onchange: (e) => act({ type: 'autoNext', on: e.target.checked }) || (e.target.checked = room.autoNext) }),
         'Skip to next station by time'),

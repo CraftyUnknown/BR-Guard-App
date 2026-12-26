@@ -180,6 +180,12 @@ export class Rooms {
     Object.assign(room.cab, { station, delay });
   }
 
+  /** Whether the train's doors are open, as the driver's screen shows it; null if it does not. */
+  setDoors(room, open) {
+    room.touched = this.now();
+    room.doors = { open: typeof open === 'boolean' ? open : null, at: this.now() };
+  }
+
   /** The guard pressed the signal key in the game. Returns what to tell them, or null for a repeat. */
   signal(room) {
     if (this.now() - (room.departed ?? 0) < SIGNAL_GAP) return null;
@@ -395,6 +401,7 @@ export class Rooms {
       online: { guard: !!room.online.guard, driver: !!room.online.driver, dispatcher: room.dispatchers.size > 0 },
       ...Object.fromEntries(COMPUTERS.map((c) => [c, { linked: !!room.tokens[c], online: !!room.online[c], auto: !!room.computerAuto[c] }])),
       followingCab: this.#cabFresh(room),
+      doors: room.online.cab && room.computerAuto.cab !== false && room.doors && this.now() - room.doors.at < CAB_FRESH ? room.doors.open : null,
     };
   }
 
