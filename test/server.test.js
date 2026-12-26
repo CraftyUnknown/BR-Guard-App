@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
+import { PROTOCOL } from '../shared/protocol.js';
 import { alertText } from '../shared/time.js';
 import { createServer } from '../server/index.js';
 
@@ -209,4 +210,10 @@ test('the signal key departs the right station once', async () => {
   pc.act({ type: 'signal' });
   assert.match((await guard.until((m) => m.t === 'desktop-result')).text, /last station/);
   clock = start;
+});
+
+test('a ping needs no room and tells the version', async () => {
+  const c = await client();
+  c.send({ t: 'ping' });
+  assert.equal((await c.until((m) => m.t === 'pong')).protocol, PROTOCOL);
 });

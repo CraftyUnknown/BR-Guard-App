@@ -1,0 +1,34 @@
+# Hosting, building and development
+
+## Put the website online
+
+The website and the rooms run on one small Node server. All parts need its address. Live camera scanning needs **https**, which a host like Render provides.
+
+- **Render (free plan):** New → Blueprint → choose this repository. It reads `render.yaml`. The free plan sleeps when unused, so the first visit can take a minute, and rooms are lost when it restarts.
+- **Docker:** `docker build -t br-guard . && docker run -p 8080:8080 -v brguard:/data br-guard`
+- **Your own computer:** `npm ci && npm run build && npm start`, then open <http://localhost:8080>
+
+## Download buttons
+
+The website offers the Android and Windows apps from the latest GitHub release. While the repository is private, the server needs an environment variable `GITHUB_TOKEN`: a fine-grained personal access token for this repository only, with **Contents: read-only**. Visitors never see it. Without a release or token, the buttons say "Not available yet".
+
+## Build the apps
+
+Every push builds them: **Actions → Build apps → latest run → Artifacts**. Pushing a tag such as `v1.0.0` also creates a release, including the Mac version.
+
+Under **Settings → Secrets and variables → Actions → Variables**, add `SERVER_URL` (for example `https://br-guard.onrender.com`) to build the address into the apps. Without it, each app asks for the address on first start.
+
+- **APK:** allow installing from unknown sources. It is signed with a temporary debug key, so uninstall the old version before installing a new one.
+- **Windows / Mac:** the apps are not code-signed, so the system warns on first start. On a Mac, allow *Screen Recording* and *Accessibility*.
+
+## Development
+
+```
+npm ci && npm run assets
+npm run dev                    # website on :5173, rooms on :8080
+npm test
+cd desktop && npm ci && npm start
+npm run android:sync           # then open android/ in Android Studio
+```
+
+`shared/` holds the logic used everywhere: reading timetables, tickets and the driver's panel, judging tickets, choosing a click. `test/fixtures` is text-reader output captured from real game screens.

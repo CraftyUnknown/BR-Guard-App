@@ -9,3 +9,6 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      # Lets the download buttons hand out the apps while the repository is private
+      - key: GITHUB_TOKEN
+        sync: false
