@@ -6,7 +6,7 @@ A companion for **British Railway** on Roblox. One person is the **guard**, one 
 
 | | What you can do |
 | --- | --- |
-| **Guard** | Send "Depart" and messages to the driver, set delays, check tickets with the camera |
+| **Guard** | Send "Depart" and messages to the driver, set delays, sell tickets, check tickets with the camera |
 | **Driver** | See the next stations, times, delays and platforms, and get the guard's messages as flashing popups |
 | **Passenger** | Follow the train live, without being able to change anything |
 | **Dispatcher** | See several trains on the network map and message their crews |
@@ -25,6 +25,26 @@ It works on the website and in the Android app. The desktop app is an optional e
 7. **Next timetables:** scan them in advance with **Add the next train's timetable**. The first one starts by itself when the current train terminates.
 
 The driver answers with **Ready**, **Wait** or **Problem** at the bottom of the screen or in the guard's popup.
+
+## Selling tickets
+
+The guard taps **Sell ticket** and chooses the stations, single or return, class and number of passengers. There are no prices. The ticket gets a QR code that can be shown, photographed or printed.
+
+- **Checking:** **Check tickets** recognises these codes as well as the game's own tickets. Date, stations and direction must fit the train. A ticket already used on another train shows **Check**, and a made-up or changed code shows **Invalid**.
+- **Passengers** can scan the code with their own phone to see the ticket.
+- **Singles** are valid on the day they are sold, **returns** also for the way back within 30 days.
+- **Tickets sold** in the sale window or under **Your shift** shows and prints earlier tickets again.
+
+**Printing on a 58 mm Bluetooth receipt printer**
+
+| Device | How |
+| --- | --- |
+| **Android app** | Pair the printer in the phone's Bluetooth settings (the code is often 0000 or 1234). Tap **Print on Bluetooth printer** and choose it once |
+| **Chrome on Android or a computer** | Works with printers that support Bluetooth Low Energy |
+| **Printer installed on the computer** | Use **Print another way** with 58 mm paper |
+| **iPhone** | Browsers there cannot reach Bluetooth printers |
+
+The printer must understand ESC/POS, as nearly all small receipt printers do. Tickets are for the game only.
 
 ## Your shift
 

@@ -1,7 +1,8 @@
-import { addTicket, followRoom, newShift, summary } from '../../shared/shift.js';
+import { addSale, addTicket, followRoom, newShift, summary } from '../../shared/shift.js';
+import { openSold } from './sell.js';
 import { h, openDialog, store, toast } from './dom.js';
 
-const WRONG = { type: 'Ticket type', from: 'Start station', to: 'Destination', date: 'Date', until: 'Return date', card: 'Fourthcard', cardUntil: 'Fourthcard expiry', class: 'Class', discount: 'Discount', smartcard: 'Smartcard' };
+const WRONG = { ticket: 'Not genuine', type: 'Ticket type', from: 'Start station', to: 'Destination', date: 'Date', until: 'Return date', card: 'Fourthcard', cardUntil: 'Fourthcard expiry', class: 'Class', discount: 'Discount', smartcard: 'Smartcard' };
 const STATUS = { valid: 'Valid', invalid: 'Invalid', check: 'Check' };
 
 let shift = store.get('shift') ?? newShift();
@@ -15,6 +16,12 @@ export function recordProgress(before, room) {
   if (followRoom(shift, before, room)) save();
 }
 
+export function recordSale({ ticket, code }) {
+  addSale(shift, { ticket, code });
+  save();
+}
+export const soldTickets = () => shift.sold ?? [];
+
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
 const when = (at) => (new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${clock(at)}`);
 
@@ -27,7 +34,7 @@ export function openShift(guard) {
       h('h2', {}, 'Your shift'),
       h('p.hint', {}, `Since ${when(shift.since)}. Kept on this device only.`),
       h('dl.totals', {},
-        guard ? [fact(s.tickets, 'Tickets checked'), fact(s.valid, 'Valid'), fact(s.invalid, 'Invalid'), s.check ? fact(s.check, 'Doubtful') : null] : null,
+        guard ? [fact(s.tickets, 'Tickets checked'), fact(s.valid, 'Valid'), fact(s.invalid, 'Invalid'), s.check ? fact(s.check, 'Doubtful') : null, fact(s.sold, s.sold === 1 ? 'Ticket sold' : 'Tickets sold')] : null,
         fact(s.trains, s.trains === 1 ? 'Train finished' : 'Trains finished'), fact(s.stations, 'Stations'),
         s.onTime === null ? null : [fact(`${s.onTime}%`, 'On time'), fact(`${s.delay} min`, 'Average delay')]),
       s.reasons.length ? h('p', {}, h('strong', {}, 'Why invalid: '), s.reasons.map(([k, n]) => `${WRONG[k] ?? k} ${n}×`).join(', ')) : null,
@@ -40,6 +47,7 @@ export function openShift(guard) {
           t.status === 'valid' || !t.reasons.length ? null : h('small', {}, t.reasons.join('. ')))))
         : h('p.hint', {}, 'Tickets you check with the camera or your linked computer appear here.'),
       h('div.stack', {},
+        guard && s.sold ? h('button', { onclick: () => { close(); openSold(); } }, 'Tickets sold') : null,
         h('button', { onclick: (e) => {
           if (!sure) {
             sure = true;

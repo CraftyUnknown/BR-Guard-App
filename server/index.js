@@ -9,6 +9,7 @@ import { PROTOCOL } from '../shared/protocol.js';
 import { alertText, formatTime, shiftFor } from '../shared/time.js';
 import { Push, cleanSubscription } from './push.js';
 import { COMPUTER_OF, RoomError, Rooms } from './rooms.js';
+import { Tickets } from './tickets.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const TYPES = {
@@ -16,7 +17,7 @@ const TYPES = {
   '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm',
 };
 
-export function createServer({ dataFile = null, now = Date.now, downloads = new Downloads({ token: process.env.GITHUB_TOKEN }), push = new Push({ file: dataFile && path.join(path.dirname(dataFile), 'push-keys.json') }) } = {}) {
+export function createServer({ dataFile = null, now = Date.now, downloads = new Downloads({ token: process.env.GITHUB_TOKEN }), push = new Push({ file: dataFile && path.join(path.dirname(dataFile), 'push-keys.json') }), tickets = new Tickets({ file: dataFile && path.join(path.dirname(dataFile), 'tickets.json'), now }) } = {}) {
   const rooms = new Rooms(now);
   const pairing = new Map(); // code shown as a QR on a computer -> its socket
   if (dataFile && existsSync(dataFile)) {
@@ -27,6 +28,7 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
     }
   }
   const save = () => {
+    tickets.save();
     if (!dataFile) return;
     mkdirSync(path.dirname(dataFile), { recursive: true });
     writeFileSync(`${dataFile}.tmp`, JSON.stringify(rooms));
@@ -47,6 +49,11 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405).end();
+      return;
+    }
+    if (pathname === '/ticket') {
+      const code = new URL(req.url, 'http://x').searchParams.get('code');
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' }).end(JSON.stringify(tickets.look(code)));
       return;
     }
     if (pathname === '/push-key') {
@@ -188,6 +195,17 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
   /** Messages between a phone and its linked computer. Returns true when handled. */
   const computerAction = ({ room, role }, action) => {
     if (role === 'passenger') return false;
+    if (role === 'guard' && action?.type === 'sell') {
+      const sale = tickets.sell(action.ticket);
+      if (!sale) throw new RoomError('invalid', 'That ticket is not complete. Choose two different stations.');
+      send(room.online.guard, { t: 'sold', ...sale });
+      return true;
+    }
+    if (role === 'guard' && action?.type === 'checkTicket') {
+      const code = String(action.code ?? '').slice(0, 500);
+      send(room.online.guard, { t: 'checked', code, result: tickets.check(code, room) });
+      return true;
+    }
     if (action?.type === 'push' && ['guard', 'driver'].includes(role)) {
       const sub = action.sub && cleanSubscription(action.sub);
       if (action.sub && !sub) throw new RoomError('push', 'Notifications do not work in this browser.');
@@ -292,6 +310,7 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
       rooms.soon().forEach(countdown);
     }, 1000),
     setInterval(() => {
+      tickets.sweep();
       for (const room of rooms.sweep()) {
         for (const ws of room.dispatchers) {
           ws.trains.delete(room);
@@ -306,7 +325,7 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
     }, 15_000),
   ];
   server.on('close', () => timers.forEach(clearInterval));
-  return { server, wss, rooms, save };
+  return { server, wss, rooms, tickets, save };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

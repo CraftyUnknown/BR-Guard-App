@@ -5,6 +5,7 @@ import { openLinkDialog } from './link.js';
 import { serverAddress } from './net.js';
 import { showRoomCode } from './qr.js';
 import { openScanner } from './scanner.js';
+import { openSell } from './sell.js';
 import { openShift, recordTicket } from './shift.js';
 
 let showPassed = false;
@@ -83,6 +84,7 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
         upcoming ? h('button.primary.depart', { onclick: () => act({ type: 'depart', stop: next }) }, `${show(upcoming.time + delay)} ${upcoming.name} - Depart`) : null,
         h('button', { onclick: () => messageDialog(act) }, 'Message driver'),
         h('button', { onclick: () => openScanner(() => currentRoom, act, recordTicket) }, 'Check tickets'),
+        h('button', { onclick: () => openSell(currentRoom, act) }, 'Sell ticket'),
       ),
     ) : null,
   );

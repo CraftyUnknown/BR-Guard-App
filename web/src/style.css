@@ -123,11 +123,11 @@ input[type=radio] { accent-color: var(--yellow); width: 22px; height: 22px; marg
 .last-sent span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .last-sent b { font-weight: 650; white-space: nowrap; color: var(--orange); }
 .last-sent b.seen { color: #7fd6a1; }
-.guard-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
-.guard-actions button { min-height: 56px; }
+.guard-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; }
+.guard-actions button { min-height: 56px; padding-inline: .5rem; line-height: 1.2; }
 .guard-actions .depart { grid-column: 1 / -1; font-size: 1.1rem; }
 @media (min-width: 760px) {
-  .guard-actions { grid-template-columns: 2fr 1fr 1fr; }
+  .guard-actions { grid-template-columns: 2fr 1fr 1fr 1fr; }
   .guard-actions .depart { grid-column: auto; }
 }
 
@@ -308,4 +308,23 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
 .train-more .actions { margin-top: .3rem; }
 @media (max-width: 800px) {
   .desk-view { grid-template: auto auto minmax(0, 1.1fr) minmax(0, 1fr) / minmax(0, 1fr); grid-template-areas: "bar" "banner" "map" "board"; }
+}
+
+/* Selling tickets */
+.choice { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.choice label { display: flex; align-items: center; gap: .6rem; min-height: 48px; padding: 0 .9rem; border: 1px solid var(--rule); border-radius: 8px; font-weight: 650; cursor: pointer; }
+.choice label:has(:checked) { border-color: var(--yellow); box-shadow: inset 0 0 0 1px var(--yellow); }
+.sheet form label[for] { font-weight: 650; margin-bottom: -.6rem; }
+.stepper { display: grid; grid-template-columns: 1fr 48px 2.5rem 48px; align-items: center; gap: .4rem; font-weight: 650; }
+.stepper button { padding: 0; font-size: 1.3rem; }
+.stepper output { text-align: center; font-size: 1.3rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.paper { justify-self: center; width: min(300px, 100%); min-height: 300px; background: #fff; padding: 8px 6px; }
+.paper canvas { display: block; width: 100%; }
+.ticket-state { font-size: 1.6rem; font-weight: 800; color: #7fd6a1; }
+.ticket-state.bad { color: var(--orange); }
+.print-only { display: none; }
+@media print {
+  body { background: #fff; }
+  body > :not(.print-only) { display: none !important; }
+  .print-only { display: block; width: 48mm; margin: 0 auto; image-rendering: pixelated; }
 }

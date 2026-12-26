@@ -16,6 +16,10 @@ The website offers the Android and Windows apps from the latest GitHub release. 
 
 Browsers get background notifications through their maker's push service. This needs **https** and a key pair, which the server makes by itself and keeps next to its room data. On hosts that lose their files at a restart, such as Render's free plan, set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` to keep it (`npx web-push generate-vapid-keys` prints a pair). Otherwise browsers register again when they next open their room. The Android app needs none of this: it keeps its own connection open.
 
+## Sold tickets
+
+The server signs every ticket guards sell. Set `TICKET_SECRET` to a long random text, so that tickets stay valid when the server loses its files, as on Render's free plan. `render.yaml` creates it for services set up as a Blueprint. Without it, the server makes up a secret and keeps it next to its room data. Which tickets were already used is kept there too.
+
 ## Build the apps
 
 Every push builds them: **Actions → Build apps → latest run → Artifacts**. For a release, open **Releases → Draft a new release** on GitHub, enter a new tag such as `v1.0.0` on `main` and publish it. The apps, including the Mac version, are attached once they are built. Pushing such a tag does the same.

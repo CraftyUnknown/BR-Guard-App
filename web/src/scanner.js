@@ -1,4 +1,6 @@
+import jsQR from 'jsqr';
 import { readFrame } from '../../shared/scan.js';
+import { lastDay, ticketCode } from '../../shared/sold.js';
 import { TARIFFS, TicketTracker, validateTicket } from '../../shared/ticket.js';
 import { showDate, ukToday } from '../../shared/time.js';
 import { h, openDialog } from './dom.js';
@@ -6,7 +8,7 @@ import { canvasFromFile, frameFrom, warmUp } from './ocr.js';
 
 const LABELS = {
   type: 'Type', from: 'From', to: 'To', date: 'Date', until: 'Valid until', card: 'Fourthcard',
-  cardUntil: 'Card expiry', class: 'Class', discount: 'Discount', smartcard: 'Smartcard',
+  cardUntil: 'Card expiry', class: 'Class', discount: 'Discount', smartcard: 'Smartcard', qr: 'Ticket', passengers: 'Passengers', number: 'Number',
 };
 const TITLES = { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Scanning' };
 
@@ -23,6 +25,8 @@ export function openScanner(getRoom, act, record) {
   let reported = '';
   let lastFields = {};
   const tracker = new TicketTracker();
+  let lookedForCode = 0;
+  let sold = null; // the QR ticket on show: { code, seen, placed, box }
 
   const video = h('video', { playsInline: true, muted: true, autoplay: true });
   const still = h('canvas.still', { hidden: true });
@@ -43,7 +47,9 @@ export function openScanner(getRoom, act, record) {
     ],
     'scanner',
   );
+  addEventListener('ticket-checked', showSold);
   dialog.addEventListener('close', () => {
+    removeEventListener('ticket-checked', showSold);
     running = false;
     stream?.getTracks().forEach((t) => t.stop());
   });
@@ -57,7 +63,7 @@ export function openScanner(getRoom, act, record) {
           onclick: () => {
             panel.tariffs[key] = !panel.tariffs[key];
             drawTariffs();
-            if (Object.keys(lastFields).length) show(judge(lastFields), lastFields);
+            if (!sold && Object.keys(lastFields).length) show(judge(lastFields), lastFields);
           },
         }, label),
       ),
@@ -99,6 +105,8 @@ export function openScanner(getRoom, act, record) {
       date: fields.date && showDate(fields.date),
       until: fields.until && showDate(fields.until),
       discount: fields.discount,
+      passengers: fields.passengers,
+      number: fields.number,
       card: fields.card && `${fields.card}${fields.cardUntil ? `, until ${showDate(fields.cardUntil)}` : ''}`,
     };
     facts.replaceChildren(...Object.entries(values).filter(([, v]) => v).map(([k, v]) => h('div', {}, h('dt', {}, LABELS[k]), h('dd', {}, v))));
@@ -145,6 +153,51 @@ export function openScanner(getRoom, act, record) {
     if (result.status !== 'check' && getRoom().desktop.online) act({ type: 'scan', status: result.status });
   }
 
+  /** Finds the QR code of a ticket sold in the app: { code, box } in picture coordinates, or null. */
+  function findCode(canvas, widest) {
+    const k = Math.min(1, widest / Math.max(canvas.width, canvas.height));
+    const small = document.createElement('canvas');
+    small.width = Math.round(canvas.width * k);
+    small.height = Math.round(canvas.height * k);
+    const c = small.getContext('2d', { willReadFrequently: true });
+    c.drawImage(canvas, 0, 0, small.width, small.height);
+    const found = jsQR(c.getImageData(0, 0, small.width, small.height).data, small.width, small.height, { inversionAttempts: 'dontInvert' });
+    const code = ticketCode(found?.data);
+    if (!code) return null;
+    const corners = Object.entries(found.location).filter(([name]) => name.endsWith('Corner')).map(([, p]) => p);
+    const [xs, ys] = [corners.map((p) => p.x / k), corners.map((p) => p.y / k)];
+    return { code, box: { key: 'qr', x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) } };
+  }
+
+  /** Has the server check a code, once for as long as it stays in view. */
+  function useCode({ code, box }, placed) {
+    const again = sold?.code === code;
+    sold = { code, box, placed, seen: Date.now(), result: again ? sold.result : null };
+    drawBoxes([box], placed, sold.result?.status === 'invalid' ? ['qr'] : []);
+    if (again) return;
+    tracker.reset();
+    reported = '';
+    show({ status: 'reading', reasons: ['Checking the ticket'] }, {});
+    if (!act({ type: 'checkTicket', code })) sold = null;
+  }
+
+  function showSold({ detail: { code, result } }) {
+    if (sold?.code !== code) return;
+    sold.result = result;
+    const { ticket, status, usedHere, usedElsewhere, back } = result;
+    const at = (time) => new Date(time).toTimeString().slice(0, 5);
+    const reasons = [...result.reasons];
+    if (usedElsewhere) reasons.push(`Already used on another train at ${at(usedElsewhere)}`);
+    if (usedHere) reasons.push(`Already checked on this train at ${at(usedHere)}`);
+    if (back && status === 'valid') reasons.push('Return journey');
+    navigator.vibrate?.(status === 'valid' ? 80 : [120, 80, 120]);
+    drawBoxes([sold.box], sold.placed, status === 'invalid' ? ['qr'] : []);
+    const fields = ticket ? { type: `${ticket.type}, ${ticket.class}`, from: ticket.from, to: ticket.to, date: ticket.date, until: ticket.type === 'Return' ? lastDay(ticket) : undefined, passengers: ticket.passengers, number: ticket.id } : {};
+    show({ status, reasons }, fields);
+    // Showing the same ticket again on this train is not another one.
+    if (!usedHere) record({ ...result, reasons, type: fields.type, from: fields.from, to: fields.to }, { fresh: true });
+  }
+
   /** The part of the video that is visible on screen, at camera resolution. */
   function grab() {
     const { width, height } = video.getBoundingClientRect();
@@ -165,6 +218,18 @@ export function openScanner(getRoom, act, record) {
         continue;
       }
       const { canvas, placed } = grab();
+      // Looking for a QR code is quick, so it is done a few times a second, before reading any text.
+      if (Date.now() - lookedForCode > 250) {
+        lookedForCode = Date.now();
+        const found = findCode(canvas, 900);
+        if (found) useCode(found, placed);
+      }
+      // The answer stays on screen for a moment after the ticket has gone.
+      if (sold && Date.now() - sold.seen < 4000) {
+        await new Promise((r) => setTimeout(r, 60));
+        continue;
+      }
+      sold = null;
       try {
         // Searching the whole picture is slow, so with no card in view it is only done now and then.
         const search = Date.now() - searched > 4000;
@@ -205,6 +270,14 @@ export function openScanner(getRoom, act, record) {
       still.getContext('2d').drawImage(canvas, 0, 0);
       still.hidden = false;
       drawBoxes([], { k: 1, x: 0, y: 0 });
+      const code = findCode(canvas, 1600) ?? findCode(canvas, 700);
+      if (code) {
+        const area = overlay.getBoundingClientRect();
+        const scale = Math.min(area.width / canvas.width, area.height / canvas.height);
+        sold = null;
+        return useCode(code, { k: scale, x: (area.width - canvas.width * scale) / 2, y: (area.height - canvas.height * scale) / 2 });
+      }
+      sold = null;
       const read = await readFrame(frameFrom(canvas), getRoom().stops);
       if (!running || turn !== photo) return;
       learn(read.panel);
@@ -224,6 +297,7 @@ export function openScanner(getRoom, act, record) {
 
   function resume() {
     photo++;
+    sold = null;
     still.hidden = true;
     tracker.reset();
     region = null;

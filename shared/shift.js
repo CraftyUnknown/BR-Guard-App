@@ -1,5 +1,5 @@
 /** What a guard or driver did since they started their shift. Kept on their own device. */
-export const newShift = (now = Date.now()) => ({ since: now, tickets: [], stops: {}, trains: [] });
+export const newShift = (now = Date.now()) => ({ since: now, tickets: [], sold: [], stops: {}, trains: [] });
 
 const HISTORY = 500;
 const FIELDS = ['type', 'from', 'to'];
@@ -20,6 +20,12 @@ export function addTicket(shift, ticket, { source = 'phone', same = false, fresh
   const { status, reasons = [], wrong = [], type = null, from = null, to = null } = ticket;
   shift.tickets.unshift({ at: now, seen: now, source, status, reasons, wrong, type, from, to });
   shift.tickets.length = Math.min(shift.tickets.length, HISTORY);
+  return shift;
+}
+
+/** Remembers a sold ticket with its code, so that it can be printed again. */
+export function addSale(shift, sale) {
+  shift.sold = [sale, ...(shift.sold ?? [])].slice(0, 200);
   return shift;
 }
 
@@ -48,7 +54,7 @@ export function followRoom(shift, before, room) {
   return changed;
 }
 
-export function summary({ tickets, stops, trains }) {
+export function summary({ tickets, stops, trains, sold = [] }) {
   const count = (status) => tickets.filter((t) => t.status === status).length;
   const wrong = {};
   for (const t of tickets) if (t.status === 'invalid' && t.wrong[0]) wrong[t.wrong[0]] = (wrong[t.wrong[0]] ?? 0) + 1;
@@ -56,7 +62,7 @@ export function summary({ tickets, stops, trains }) {
   return {
     tickets: tickets.length, valid: count('valid'), invalid: count('invalid'), check: count('check'),
     reasons: Object.entries(wrong).sort((a, b) => b[1] - a[1]),
-    trains: trains.length, stations: delays.length,
+    sold: sold.length, trains: trains.length, stations: delays.length,
     onTime: delays.length ? Math.round((delays.filter((d) => d <= 0).length / delays.length) * 100) : null,
     delay: delays.length ? Math.round((delays.reduce((a, b) => a + b, 0) / delays.length) * 10) / 10 : null,
   };
