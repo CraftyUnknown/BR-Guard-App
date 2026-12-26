@@ -12,6 +12,13 @@ export function formatTime(minutes) {
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
 
+/** An arrival belongs to a departure when it is at most an hour before it. Returns it, or null. */
+export function arrivalBefore(arrival, departure) {
+  if (!Number.isInteger(arrival) || !Number.isInteger(departure) || arrival < 0 || arrival > 1439) return null;
+  const wait = (departure - arrival + 1440) % 1440;
+  return wait > 0 && wait <= 60 ? arrival : null;
+}
+
 export function describeDelay(delay) {
   if (!delay) return 'On time';
   return `Approx. ${Math.abs(delay)} min ${delay > 0 ? 'late' : 'early'}`;

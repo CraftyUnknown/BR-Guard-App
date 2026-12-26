@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { CabTracker, cabDelay, parseCab } from '../shared/cab.js';
+import { CabTracker, cabDelay, parseCab, timeIn } from '../shared/cab.js';
 import { SignalKeys } from '../shared/signal.js';
 
 const words = JSON.parse(readFileSync(new URL('./fixtures/cab.json', import.meta.url)));
 const stops = [{ name: 'Leaton', time: 1070 }, { name: 'Kenwood Palace', time: 1081 }, { name: 'Belmond Green', time: 1090 }];
 
 test('reads the driver’s panel', () => {
-  const { box, ...cab } = parseCab(words, stops);
-  assert.deepEqual(cab, { station: 'Kenwood Palace', unknown: null, platforms: { 'Kenwood Palace': '2' }, expected: 1082, clock: 1082 });
+  const { box, spot, ...cab } = parseCab(words, stops);
+  assert.deepEqual(cab, { station: 'Kenwood Palace', unknown: null, platforms: { 'Kenwood Palace': '2' }, arrival: 1081, expected: 1082, clock: 1082 });
   assert.ok(box.x0 > 90 && box.x1 < 910 && box.y0 > 290 && box.y1 < 670);
   assert.equal(parseCab(words, [stops[0]]).unknown, 'Kenwood Palace');
   assert.equal(parseCab([], stops), null);
@@ -20,9 +20,11 @@ test('reads the driver’s panel', () => {
 test('finds the panel anywhere on the screen, not the clock in the top bar', () => {
   const screen = JSON.parse(readFileSync(new URL('./fixtures/cab-left.json', import.meta.url)));
   const line = [{ name: 'Hawley', time: 1290 }, { name: 'Fleetwood', time: 1293 }];
-  const { box, ...cab } = parseCab(screen, line);
-  assert.deepEqual(cab, { station: 'Fleetwood', unknown: null, platforms: { Fleetwood: '1' }, expected: null, clock: 1291 });
+  const { box, spot, ...cab } = parseCab(screen, line);
+  assert.deepEqual(cab, { station: 'Fleetwood', unknown: null, platforms: { Fleetwood: '1' }, arrival: null, expected: null, clock: 1291 });
   assert.ok(box.x0 > 340 && box.x1 < 680 && box.y0 > 960 && box.y1 < 1125, JSON.stringify(box));
+  assert.ok(spot.x0 < 592 && spot.x1 > 635 && spot.y0 < 1003 && spot.y1 > 1017 && spot.y1 < 1040, JSON.stringify(spot));
+  assert.equal(timeIn([{ text: '21:32', conf: 93, x0: 592, y0: 1003, x1: 635, y1: 1017 }, { text: '2', conf: 45, x0: 642, y0: 1003, x1: 658, y1: 1017 }]), 1292);
   const topBar = { text: '21:47:20', conf: 90, x0: 327, y0: 18, x1: 386, y1: 36 };
   assert.equal(parseCab([topBar, ...screen], line).clock, 1291);
 });
@@ -42,6 +44,15 @@ test('delay from the panel', () => {
   assert.equal(cabDelay({ expected: null, clock: 1085 }, 1081), 4);
   assert.equal(cabDelay({ expected: null, clock: 1085 }, 1081, true), 0);
   assert.equal(cabDelay({ expected: 2, clock: 1439 }, 1439), 3);
+});
+
+test('the arrival counts once it was read twice and fits the departure', () => {
+  const line = [{ name: 'Fleetwood', time: 1293 }];
+  const cab = { station: 'Fleetwood', platforms: {}, arrival: 1292, expected: null, clock: 1291 };
+  const read = (list) => { const t = new CabTracker(); return list.map((arrival) => t.add({ ...cab, arrival }, line)?.arrival); };
+  assert.deepEqual(read([1292, 1292, 1292]), [undefined, undefined, 1292]);
+  assert.deepEqual(read([1292, 1292, 1252]), [undefined, undefined, null]);
+  assert.deepEqual(read([692, 692, 692]), [undefined, undefined, null], 'ten hours early is a misreading');
 });
 
 test('needs repeated readings', () => {

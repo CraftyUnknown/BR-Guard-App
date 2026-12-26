@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { SERVICE_TYPES } from '../shared/timetable.js';
-import { describeDelay, isOver, ukMinutes } from '../shared/time.js';
+import { arrivalBefore, describeDelay, isOver, ukMinutes } from '../shared/time.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROLES = ['guard', 'driver'];
@@ -40,7 +40,7 @@ function cleanTimetable({ service, stops, next }) {
     const name = cleanText(s?.name, 40);
     if (!name) throw invalid('Every station needs a name.');
     if (!Number.isInteger(s.time) || s.time < 0 || s.time > 1439) throw invalid(`${name} needs a departure time.`);
-    return { name, time: s.time, delay: 0, platform: PLATFORM.test(s.platform ?? '') ? s.platform : null };
+    return { name, time: s.time, delay: 0, platform: PLATFORM.test(s.platform ?? '') ? s.platform : null, arrival: arrivalBefore(s.arrival, s.time) };
   });
   const index = Number.isInteger(next) && next >= 0 && next < cleaned.length ? next : 0;
   return { service, stops: cleaned, next: index };
@@ -116,7 +116,7 @@ export class Rooms {
    * What the driver's screen shows. Only changes against the last report count, so anything
    * a person sets in between is not overwritten by the same report arriving again.
    */
-  syncCab(room, { station, delay, platforms, clock }) {
+  syncCab(room, { station, delay, platforms, arrival, clock }) {
     const index = room.stops.findIndex((s) => s.name === station);
     if (index < 0 || !Number.isInteger(delay) || delay < 0 || delay > 720) throw invalid('That station is not on the timetable.');
     room.touched = room.cab.at = this.now();
@@ -128,6 +128,8 @@ export class Rooms {
       const p = platforms?.[s.name];
       if (PLATFORM.test(p ?? '')) s.platform = p;
     }
+    const stop = room.stops[index];
+    stop.arrival = arrivalBefore(arrival, stop.time) ?? stop.arrival;
     const moved = room.cab.station !== station;
     if (moved && room.next !== index) this.#moveTo(room, index);
     // Right station confirmed by the driver's screen: no longer a guess by the clock.

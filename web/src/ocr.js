@@ -109,5 +109,5 @@ export async function readTimetable(file, known) {
       else rows = score(closer) > score(rows) ? closer : mergeStops(rows, closer.filter((c) => rows.some((r) => r.time === null && r.name === c.name)));
     }
   }
-  return rows.map(({ name, time, platform = null, left, box }) => ({ name, time, platform, called: left ?? frame.struck(box) }));
+  return rows.map(({ name, time, arrival = null, platform = null, left, box }) => ({ name, time, arrival, platform, called: left ?? frame.struck(box) }));
 }

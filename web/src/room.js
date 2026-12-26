@@ -33,7 +33,7 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
           h(`span${s.delay ? '.old' : ''}`, {}, s.delay ? null : until, show(s.time)),
         ),
         h('span.dot', { 'aria-hidden': 'true' }),
-        h('span.name', {}, h('span', {}, s.name, s.platform ? ' ' : null, s.platform ? h('span.platform', { 'aria-label': `Platform ${s.platform}` }, `P${s.platform}`) : null), i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
+        h('span.name', {}, h('span', {}, s.name, s.platform ? ' ' : null, s.platform ? h('span.platform', { 'aria-label': `Platform ${s.platform}` }, `P${s.platform}`) : null), Number.isInteger(s.arrival) ? h('small.arrives', {}, `Arrives ${show(s.arrival + s.delay)}`) : null, i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
       ),
     );
   };
@@ -196,9 +196,12 @@ export const setCurrentRoom = (room) => (currentRoom = room);
 function stationDialog({ index, room, guard, act }) {
   const stop = room.stops[index];
   const heading = h('p.dialog-time');
+  const arrives = h('p');
   const refresh = () => {
     const delay = (currentRoom ?? room).stops[index]?.delay ?? 0;
     heading.replaceChildren(h(`span${delay ? '.new' : ''}`, {}, formatTime(stop.time + delay + zoneShift((currentRoom ?? room).clockOffset))), h('span.dialog-delay', {}, describeDelay(delay)));
+    const { arrival } = (currentRoom ?? room).stops[index] ?? stop;
+    arrives.textContent = Number.isInteger(arrival) ? `Arrives ${formatTime(arrival + delay + zoneShift((currentRoom ?? room).clockOffset))}` : '';
   };
   refresh();
   window.addEventListener('room-state', refresh);
@@ -208,6 +211,7 @@ function stationDialog({ index, room, guard, act }) {
     return [
       h('h2', {}, stop.name),
       stop.platform ? h('p', {}, `Platform ${stop.platform}`) : null,
+      arrives,
       heading,
       h('h3', {}, index < room.stops.length - 1 ? 'Add delay from here on' : 'Add delay'),
       h('div.delay-grid', {}, ...[-5, -1, 1, 5].map((n) => h('button', { type: 'button', onclick: () => add(n) }, `${n > 0 ? '+' : '−'}${Math.abs(n)}`))),

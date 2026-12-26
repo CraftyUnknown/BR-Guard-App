@@ -52,13 +52,14 @@ test('driver’s timetable: arrivals, passed stations, half minutes and platform
     '21:25 Bowes Green TMC -', '21:30 Hawley 6', '21:33 Fleetwood 1', '21:35 Rowton 1', '21:38 Belmond Green 1', '21:41 Bawtry Road 1', '21:44 Leaton 6',
     '21:47 Henley Park 1', '21:51 Fortis Green 4', '21:53 Beckford 2', '21:55 Langstead 2', '21:58 Mereford 2', '22:01 Fairholt 1',
   ]);
+  assert.deepEqual(rows.filter((s) => s.arrival !== null).map((s) => `${s.name} ${formatTime(s.arrival)}`), ['Hawley 21:28']);
   assert.deepEqual(rows.filter((s) => s.left).map((s) => s.name), ['Bowes Green TMC']);
 });
 
 test('two looks at one picture complete each other', () => {
   const a = [{ name: 'Bowes', time: 1285, platform: null }, { name: 'Hawley', time: 1290, platform: '6' }, { name: 'Leaton', time: null, platform: '6' }];
-  const b = [{ name: 'Bowes Green TMC', time: 1285, platform: '2' }, { name: 'Ha', time: 1290, platform: null }, { name: 'Leaton', time: 1304, platform: null }];
-  assert.deepEqual(fillGaps(a, b), [{ name: 'Bowes Green TMC', time: 1285, platform: '2' }, a[1], { name: 'Leaton', time: 1304, platform: '6' }]);
+  const b = [{ name: 'Bowes Green TMC', time: 1285, arrival: null, platform: '2' }, { name: 'Ha', time: 1290, arrival: 1288, platform: null }, { name: 'Leaton', time: 1304, arrival: null, platform: null }];
+  assert.deepEqual(fillGaps(a, b), [{ name: 'Bowes Green TMC', time: 1285, arrival: null, platform: '2' }, { ...a[1], arrival: 1288 }, { name: 'Leaton', time: 1304, arrival: null, platform: '6' }]);
 });
 
 for (const [how, quick] of [['quick', true], ['slow', false]]) {

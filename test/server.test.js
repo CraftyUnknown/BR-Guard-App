@@ -382,3 +382,20 @@ test('platforms from the picture are kept, anything else in their place is not',
   const { room } = await guard.until((m) => m.t === 'state' && m.room.stops[0].platform === '6');
   assert.equal(room.stops[1].platform, null);
 });
+
+test('arrival times: from the picture, from the driver’s screen, and removed by hand', async () => {
+  const { guard, code } = await pair();
+  const stops = timetable.stops.map((s, i) => ({ ...s, arrival: [s.time - 2, s.time + 5, null][i] ?? null }));
+  guard.act({ type: 'timetable', ...timetable, stops });
+  const first = timetable.stops[0].time - 2;
+  const { room } = await guard.until((m) => m.t === 'state' && m.room.stops[0].arrival === first);
+  assert.equal(room.stops[1].arrival, null, 'after the departure makes no sense');
+  const live = app.rooms.rooms.get(code);
+  const last = live.stops[2];
+  app.rooms.syncCab(live, { station: last.name, delay: 0, platforms: {}, arrival: last.time - 1, clock: null });
+  assert.equal(last.arrival, last.time - 1);
+  app.rooms.syncCab(live, { station: last.name, delay: 0, platforms: {}, arrival: null, clock: null });
+  assert.equal(last.arrival, last.time - 1, 'a missed reading keeps it');
+  guard.act({ type: 'timetable', ...timetable, stops: stops.map((s) => ({ ...s, arrival: null })) });
+  assert.equal((await guard.until((m) => m.t === 'state' && m.room.version > room.version)).room.stops[0].arrival, null);
+});

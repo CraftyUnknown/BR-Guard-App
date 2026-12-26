@@ -1,5 +1,5 @@
 import { bestMatch, letters, similarity, toSegments } from './text.js';
-import { parseTime } from './time.js';
+import { arrivalBefore, parseTime } from './time.js';
 
 export const SERVICE_TYPES = ['Regional', 'Semifast', 'Commuter', 'Intercity', 'Shuttle'];
 
@@ -62,14 +62,15 @@ function parseDriverTimetable(segments, knownStations) {
     // crossed out and may be unreadable.
     const arrival = stops.at(-1);
     if (arrival && /^stop/.test(arrival.kind) && /^depart/.test(row.kind) && (!arrival.name || !row.name || similarity(arrival.name, row.name) > 0.6)) {
-      stops[stops.length - 1] = { ...row, name: row.name ?? arrival.name, time: row.time ?? arrival.time, platform: row.platform ?? arrival.platform };
+      stops[stops.length - 1] = { ...row, name: row.name ?? arrival.name, time: row.time ?? arrival.time, arrival: arrivalBefore(arrival.time, row.time), platform: row.platform ?? arrival.platform };
     } else stops.push(row);
   }
   return stops
     .filter((s) => !s.kind.startsWith('pass') && (s.name || s.time !== null))
-    .map(({ kind, name, time, platform, box }) => ({
+    .map(({ kind, name, time, arrival = null, platform, box }) => ({
       name: name ?? '',
       time,
+      arrival,
       platform,
       left: kind === 'departed',
       box: { x0: box.x0, y0: box.y0, x1: box.x1, y1: box.y1 },
@@ -79,7 +80,7 @@ function parseDriverTimetable(segments, knownStations) {
 /**
  * Reads the in-game Schedule panel or the timetable on the driver's screen. Returns stops top to
  * bottom as { name, time, box }, where time is minutes or null when it could not be read. From the
- * driver's screen they also have a platform (or null) and `left`, true once the train has departed;
+ * driver's screen they also have a platform and an arrival time (or null) and `left`, true once the train has departed;
  * stations it only passes are left out.
  */
 export function parseTimetable(words, knownStations = []) {
@@ -151,7 +152,7 @@ export function fillGaps(rows, others) {
     if (!same) return row;
     // Part of a crossed-out name is often lost, so the longer of two matching readings is better.
     const longer = letters(same.name).startsWith(letters(row.name)) && same.name.length > row.name.length;
-    return { ...row, name: longer ? same.name : row.name, time: row.time ?? same.time, platform: row.platform ?? same.platform };
+    return { ...row, name: longer ? same.name : row.name, time: row.time ?? same.time, arrival: row.arrival ?? same.arrival, platform: row.platform ?? same.platform };
   });
 }
 
@@ -167,6 +168,7 @@ export function mergeStops(current, extra) {
     else {
       existing.time ??= stop.time;
       if (stop.platform) existing.platform = stop.platform;
+      if (Number.isInteger(stop.arrival)) existing.arrival = stop.arrival;
     }
   }
   if (merged.some((s) => s.time === null)) return merged;

@@ -77,6 +77,11 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
             onblur: (e) => s.time !== null && (e.target.value = formatTime(s.time)),
           }),
           h('input.name', { value: s.name, placeholder: 'Station name', maxLength: 40, 'aria-label': 'Station name', list: 'stations', oninput: (e) => (s.name = e.target.value) }),
+          // Only stops that have one on the driver's timetable; emptying it removes it.
+          Number.isInteger(s.arrival) ? h('label.arrival', {}, 'Arrives',
+            h('input.time', { value: formatTime(s.arrival), inputMode: 'numeric', maxLength: 5, 'aria-label': `Arrival time at ${s.name || 'this station'}`,
+              oninput: (e) => (s.arrival = parseTime(e.target.value.replace(/^(\d{1,2})(\d{2})$/, '$1:$2'))),
+            })) : null,
           h('button.quiet', { type: 'button', 'aria-label': `Remove ${s.name || 'station'}`, onclick: () => { stops.splice(i, 1); if (next > i || next >= stops.length) next = Math.max(0, next - 1); draw(); } }, '✕'),
         ),
       ),
@@ -96,7 +101,7 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
   return h('form.setup', {
       onsubmit: (e) => {
         e.preventDefault();
-        const clean = stops.map((s) => ({ name: s.name.trim(), time: s.time, platform: s.platform ?? null }));
+        const clean = stops.map((s) => ({ name: s.name.trim(), time: s.time, platform: s.platform ?? null, arrival: s.arrival ?? null }));
         const bad = clean.find((s) => !s.name || s.time === null);
         if (clean.length < 2) return toast('Add at least two stations first.', 'bad');
         if (bad) return toast(bad.name ? `${bad.name} needs a departure time.` : 'Every station needs a name.', 'bad');
