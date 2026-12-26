@@ -1,19 +1,22 @@
 import { alertText, describeDelay, formatTime, parseTime, ukMinutes, untilStop, zoneShift } from '../../shared/time.js';
+import { REPLIES } from './alerts.js';
 import { h, openDialog, toast } from './dom.js';
 import { openLinkDialog } from './link.js';
+import { serverAddress } from './net.js';
+import { showRoomCode } from './qr.js';
 import { openScanner } from './scanner.js';
+import { openShift, recordTicket } from './shift.js';
 
 let showPassed = false;
 let currentRoom = null;
 
-export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, onLeave }) {
+export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, onQueue, onSettings, onLeave, notice }) {
   const { stops, next } = room;
   const shift = zoneShift(room.clockOffset);
   const show = (minutes) => formatTime(minutes + shift);
   const guard = role === 'guard';
   const passenger = role === 'passenger';
   const other = guard ? 'driver' : 'guard';
-  const computer = guard ? room.desktop : room.cab;
   const upcoming = stops[next];
   const delay = (upcoming ?? stops.at(-1)).delay;
   // A delay that only starts further down the line
@@ -21,8 +24,8 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
 
   const row = (s, i) => {
     const passed = i < next;
-    const until = i === next ? h('small.until', {}, untilStop(s, gameMinutes(room))) : null;
-    return h(`li.stop${i === next ? '.next' : ''}${passed ? '.passed' : ''}`, {},
+    const until = i === next ? h('small.until', {}, untilStop(s, gameMinutes(room), new Date().getSeconds())) : null;
+    return h(`li.stop${i === next ? '.next' : ''}${passed ? '.passed' : ''}${i === stops.length - 1 ? '.last' : ''}`, {},
       h(passenger ? 'div.row' : 'button.row', { onclick: passenger ? null : () => stationDialog({ room, index: i, guard, act }) },
         h('span.times', {},
           s.delay ? h('span.new', {}, until, show(s.time + s.delay)) : null,
@@ -34,34 +37,52 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
     );
   };
 
-  const lastSent = guard && room.alerts.filter((a) => a.from === 'guard').at(-1);
+  const lastSent = room.alerts.findLast((a) => (guard && a.from === 'guard') || a.kind === 'reply');
+  const lastLine = !lastSent ? null : h('p.last-sent', {},
+    h('span', {}, lastSent.kind === 'reply' ? `${guard ? 'Driver' : 'You'}: ${lastSent.text}` : alertText(lastSent, shift)),
+    lastSent.kind === 'reply' && guard ? h(`b${lastSent.text === 'Ready' ? '.seen' : ''}`, {}, new Date(lastSent.at).toTimeString().slice(0, 5)) :
+      h(`b${lastSent.seen ? '.seen' : ''}`, {}, lastSent.seen ? `Seen by ${other}` : 'Not seen yet'));
+
+  // The trains that follow this one
+  const waiting = h('li.waiting', {},
+    room.queue.length ? h('h3', {}, room.queue.length === 1 ? 'Next train' : 'Next trains') : null,
+    ...room.queue.map((q) => h('div', {},
+      h('span', {}, h('strong', {}, `${show(q.stops[q.next].time)} ${q.service}`), ` ${q.stops[q.next].name} to ${q.stops.at(-1).name}`),
+      passenger ? null : h('button.quiet', { onclick: () => act({ type: 'unqueue', id: q.id }), 'aria-label': `Remove the ${q.service} to ${q.stops.at(-1).name}` }, '✕'))),
+    passenger || !upcoming ? null : h('button.quiet', { onclick: onQueue }, room.queue.length ? 'Add another timetable' : 'Add the next train’s timetable'));
 
   return h(`div.room.${role}`, {},
     h('header.room-bar', {},
-      h('button.code', { onclick: () => share(room.code), 'aria-label': `Room code ${room.code}. Share` }, h('small', {}, 'Room'), room.code),
+      h('button.code', { onclick: () => showRoomCode(room.code, share), 'aria-label': `Room code ${room.code}. Show QR code` }, h('small', {}, 'Room'), room.code),
       h('div.service', {}, h('strong', {}, room.service), h('span', {}, `to ${stops.at(-1).name}`)),
       passenger ? h('div.clock', {}, ...clockParts(room)) : h('button.quiet.clock', { onclick: () => clockDialog(room, act), title: 'Change the game time' }, ...clockParts(room)),
       h(`p.delay${delay || laterStop ? '.late' : ''}`, {}, delay || !laterStop ? describeDelay(delay) : `${describeDelay(laterStop.delay)} from ${laterStop.name}`),
-      h('div.bar-actions', {}, passenger ? null : h('button.quiet', { onclick: () => computerDialog(room, act, guard) }, computer.linked ? computerLabel(computer) : 'Link PC'), passenger ? null : h('button.quiet', { onclick: onEdit }, 'Edit'), h('button.quiet', { onclick: onLeave }, 'Leave')),
+      h('div.bar-actions', {}, h('button.quiet', { onclick: () => menu({ room, role, act, onSettings, onQueue }) }, 'Menu'), passenger ? null : h('button.quiet', { onclick: onEdit }, 'Edit'), h('button.quiet', { onclick: onLeave }, 'Leave')),
     ),
     !online ? h('p.banner.bad', { role: 'status' }, 'Connection lost. Reconnecting') :
       passenger ? (!room.online.guard && !room.online.driver ? h('p.banner', { role: 'status' }, 'Guard and driver are not connected.') : null) :
       !room.online[other] ? h('p.banner', { role: 'status' }, guard ? 'The driver is not connected. Alerts will wait for them.' : `Waiting for the guard. Share room code ${room.code}.`) : null,
+    notice,
     h('div.line-tools', {},
       passenger ? null : h('label.auto-next', {},
         h('input', { type: 'checkbox', checked: room.autoNext, onchange: (e) => act({ type: 'autoNext', on: e.target.checked }) || (e.target.checked = room.autoNext) }),
         'Skip to next station by time'),
+      room.online.dispatcher && !passenger ? h('span.following', {}, 'Dispatcher watching') : null,
       room.followingCab ? h('span.following', {}, 'Following the driver’s screen') : null,
       next > 0 ? h('button.quiet.passed-toggle', { onclick: (e) => { showPassed = !showPassed; e.target.closest('.room').querySelector('.line').classList.toggle('show-passed', showPassed); e.target.textContent = passedLabel(next); } }, passedLabel(next)) : null,
     ),
-    h(`ol.line${showPassed ? '.show-passed' : ''}`, {}, ...stops.map(row), upcoming ? null : h('li.done', {}, h('p', {}, 'Train terminated'), passenger ? h('p.hint', {}, 'Waiting for the next timetable.') : h('button.primary', { onclick: onNewTimetable }, 'Scan new timetable'))),
+    h(`ol.line${showPassed ? '.show-passed' : ''}`, {}, ...stops.map(row), upcoming ? null : h('li.done', {}, h('p', {}, 'Train terminated'), passenger ? h('p.hint', {}, 'Waiting for the next timetable.') : h('button.primary', { onclick: onNewTimetable }, 'Scan new timetable')), waiting),
+    role === 'driver' ? h('footer.guard-bar', {},
+      lastLine,
+      h('div.replies', { role: 'group', 'aria-label': 'Tell the guard' }, ...REPLIES.map((text) => h(`button${lastSent?.text === text ? '.chosen' : ''}`, { onclick: () => act({ type: 'reply', text }) && toast(`Guard told: ${text}`) }, text))),
+    ) : null,
     guard ? h('footer.guard-bar', {},
-      lastSent ? h('p.last-sent', {}, h('span', {}, alertText(lastSent, shift)), h(`b${lastSent.seen ? '.seen' : ''}`, {}, lastSent.seen ? 'Seen by driver' : 'Not seen yet')) : null,
+      lastLine,
       h('div.guard-actions', {},
         next === stops.length - 1 ? h('button.primary.depart', { onclick: () => act({ type: 'terminate' }) }, `${upcoming.name} - Train terminated`) :
         upcoming ? h('button.primary.depart', { onclick: () => act({ type: 'depart', stop: next }) }, `${show(upcoming.time + delay)} ${upcoming.name} - Depart`) : null,
         h('button', { onclick: () => messageDialog(act) }, 'Message driver'),
-        h('button', { onclick: () => openScanner(() => currentRoom, act) }, 'Check tickets'),
+        h('button', { onclick: () => openScanner(() => currentRoom, act, recordTicket) }, 'Check tickets'),
       ),
     ) : null,
   );
@@ -95,6 +116,25 @@ export function askForTimetable({ room, role, onNewTimetable }) {
 
 const computerLabel = (d) => (!d.online ? 'PC offline' : d.auto ? 'PC: auto' : 'PC linked');
 
+function menu({ room, role, act, onSettings, onQueue }) {
+  const guard = role === 'guard';
+  const crew = role !== 'passenger';
+  const computer = guard ? room.desktop : room.cab;
+  openDialog((close) => {
+    const item = (title, text, open) => h('button', { onclick: () => { close(); open(); } }, h('strong', {}, title), h('span', {}, text));
+    return [
+      h('h2', {}, 'Menu'),
+      h('div.menu', {},
+        crew ? item('Your shift', guard ? 'Statistics and ticket history' : 'Trains, stations and punctuality', () => openShift(guard)) : null,
+        crew && !room.terminated ? item('Next timetable', room.queue.length ? `${room.queue.length} waiting. Add another` : 'Scan it now; it starts when this train terminates', onQueue) : null,
+        item('Room code', 'Show the QR code or share a link', () => showRoomCode(room.code, share)),
+        crew ? item(computer.linked ? computerLabel(computer) : 'Link PC', guard ? 'Checks tickets and signals the driver' : 'Reads your game screen, shows an overlay', () => computerDialog(room, act, guard)) : null,
+        item('Settings', crew ? 'Notifications, read aloud and countdown' : 'Read aloud', onSettings)),
+      h('button.quiet', { onclick: close }, 'Close'),
+    ];
+  }, 'sheet');
+}
+
 function computerDialog(room, act, guard) {
   const computer = guard ? room.desktop : room.cab;
   if (!computer.linked) return openLinkDialog(act, guard);
@@ -122,7 +162,7 @@ const clockParts = (room) => {
     clock.replaceChildren(...clockParts(currentRoom));
     const until = document.querySelector('.until');
     const stop = currentRoom.stops[currentRoom.next];
-    if (until && stop) until.textContent = untilStop(stop, gameMinutes(currentRoom));
+    if (until && stop) until.textContent = untilStop(stop, gameMinutes(currentRoom), new Date().getSeconds());
   }
   // Just after each full second, so that none is skipped
   setTimeout(tick, 1005 - (Date.now() % 1000));
@@ -200,7 +240,7 @@ function messageDialog(act) {
 }
 
 async function share(code) {
-  const url = location.protocol === 'https:' && location.hostname !== 'localhost' ? `${location.origin}/?room=${code}` : undefined;
+  const url = /^https:/.test(serverAddress()) ? `${serverAddress()}/?room=${code}` : undefined;
   try {
     if (navigator.share) await navigator.share({ title: 'BR Guard', text: `Join my train in BR Guard. Room code: ${code}`, url });
     else {

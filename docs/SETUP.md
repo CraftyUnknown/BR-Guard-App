@@ -12,6 +12,10 @@ The website and the rooms run on one small Node server. All parts need its addre
 
 The website offers the Android and Windows apps from the latest GitHub release. While the repository is private, the server needs an environment variable `GITHUB_TOKEN`: a fine-grained personal access token for this repository only, with **Contents: read-only**. Visitors never see it. Without a release or token, the buttons say "Not available yet".
 
+## Notifications
+
+Browsers get background notifications through their maker's push service. This needs **https** and a key pair, which the server makes by itself and keeps next to its room data. On hosts that lose their files at a restart, such as Render's free plan, set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` to keep it (`npx web-push generate-vapid-keys` prints a pair). Otherwise browsers register again when they next open their room. The Android app needs none of this: it keeps its own connection open.
+
 ## Build the apps
 
 Every push builds them: **Actions → Build apps → latest run → Artifacts**. For a release, open **Releases → Draft a new release** on GitHub, enter a new tag such as `v1.0.0` on `main` and publish it. The apps, including the Mac version, are attached once they are built. Pushing such a tag does the same.

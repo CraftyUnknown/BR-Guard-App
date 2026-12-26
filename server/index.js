@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Downloads } from './downloads.js';
 import { PROTOCOL } from '../shared/protocol.js';
+import { alertText, formatTime, shiftFor } from '../shared/time.js';
+import { Push, cleanSubscription } from './push.js';
 import { COMPUTER_OF, RoomError, Rooms } from './rooms.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
@@ -14,7 +16,7 @@ const TYPES = {
   '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm',
 };
 
-export function createServer({ dataFile = null, now = Date.now, downloads = new Downloads({ token: process.env.GITHUB_TOKEN }) } = {}) {
+export function createServer({ dataFile = null, now = Date.now, downloads = new Downloads({ token: process.env.GITHUB_TOKEN }), push = new Push({ file: dataFile && path.join(path.dirname(dataFile), 'push-keys.json') }) } = {}) {
   const rooms = new Rooms(now);
   const pairing = new Map(); // code shown as a QR on a computer -> its socket
   if (dataFile && existsSync(dataFile)) {
@@ -45,6 +47,10 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405).end();
+      return;
+    }
+    if (pathname === '/push-key') {
+      res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store', 'access-control-allow-origin': '*' }).end(push.publicKey);
       return;
     }
     const app = /^\/download\/(\w+)$/.exec(pathname)?.[1];
@@ -83,10 +89,73 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
       const seen = rooms.view(room, 'passenger');
       for (const ws of room.passengers) send(ws, { t: 'state', room: seen });
     }
+    if (room.dispatchers.size) {
+      const seen = rooms.view(room, 'dispatcher');
+      for (const ws of room.dispatchers) send(ws, { t: 'train', room: seen });
+    }
+  };
+
+  /** Reaches guard or driver while their browser is in the background or closed. */
+  const notify = (room, role, title, text, tag, wanted = () => true) => {
+    const target = room.push[role];
+    const ws = room.online[role];
+    if (!target || (ws && !ws.hidden) || !wanted(target)) return;
+    const body = text(shiftFor(target.zone, room.clockOffset, now()));
+    push.notify(target.sub, { title, body, tag }).then((ok) => {
+      if (!ok && room.push[role] === target) delete room.push[role];
+    });
+  };
+  const FROM = { guard: 'Guard', driver: 'Driver', dispatcher: 'Dispatcher' };
+  rooms.onAlert = (room, alert) => notify(room, alert.to, FROM[alert.from], (shift) => alertText(alert, shift), alert.kind === 'delay' ? 'delay' : `alert-${alert.id}`);
+  rooms.onSwitch = (room) => {
+    const s = room.stops[room.next];
+    for (const role of ['guard', 'driver']) notify(room, role, 'Next train', (shift) => `Timetable updated - Departure ${formatTime(s.time + s.delay + shift)}`, 'timetable');
+  };
+  const countdown = ({ room, stop, left }) => {
+    if (room.online.guard) send(room.online.guard, { t: 'soon', name: stop.name, left });
+    notify(room, 'guard', `Departure in ${left} seconds`, (shift) => `${formatTime(stop.time + stop.delay + shift)} ${stop.name}`, 'soon', (target) => target.countdown);
+  };
+  const unwatch = (ws, room) => {
+    ws.trains.delete(room);
+    room.dispatchers.delete(ws);
+    if (!room.dispatchers.size) broadcast(room);
+  };
+  /** A dispatcher's desk: one connection that follows several rooms. */
+  const desk = (ws, msg) => {
+    if (msg.t === 'watch') {
+      const codes = Array.isArray(msg.codes) ? msg.codes.slice(0, 30) : [];
+      // Each code costs as much as a join would, so that codes cannot be tried in bulk.
+      ws.budget -= Math.max(0, codes.length - 1);
+      if (!ws.trains) {
+        leave(ws);
+        ws.trains = new Set();
+      }
+      const missing = [];
+      for (const code of codes) {
+        const room = ws.trains.size < 30 ? rooms.watch(code, ws) : null;
+        if (!room) missing.push(String(code).slice(0, 10));
+        else ws.trains.add(room);
+      }
+      send(ws, { t: 'board', missing });
+      ws.trains.forEach(broadcast);
+      return;
+    }
+    if (!ws.trains) throw new RoomError('no_seat', 'Open the dispatcher’s desk first.');
+    const chosen = [...ws.trains].filter((room) => msg.codes?.includes?.(room.code));
+    if (msg.t === 'unwatch') chosen.forEach((room) => unwatch(ws, room));
+    else {
+      if (!chosen.length) throw new RoomError('invalid', 'Choose a train first.');
+      for (const room of chosen) {
+        rooms.dispatch(room, msg.text);
+        broadcast(room);
+      }
+      send(ws, { t: 'sent', trains: chosen.length });
+    }
   };
   const leave = (ws) => {
     const { room, role } = ws.seat ?? {};
     ws.seat = null;
+    for (const train of ws.trains ?? []) unwatch(ws, train);
     room?.passengers.delete(ws);
     if (room && room.online[role] === ws) {
       room.online[role] = null;
@@ -119,6 +188,22 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
   /** Messages between a phone and its linked computer. Returns true when handled. */
   const computerAction = ({ room, role }, action) => {
     if (role === 'passenger') return false;
+    if (action?.type === 'push' && ['guard', 'driver'].includes(role)) {
+      const sub = action.sub && cleanSubscription(action.sub);
+      if (action.sub && !sub) throw new RoomError('push', 'Notifications do not work in this browser.');
+      if (!sub) {
+        delete room.push[role];
+        return true;
+      }
+      let zone = String(action.zone);
+      try {
+        shiftFor(zone);
+      } catch {
+        zone = 'Europe/London';
+      }
+      room.push[role] = { sub, zone, countdown: action.countdown === true };
+      return true;
+    }
     const mine = COMPUTER_OF[role];
     const computer = room.online[mine];
     if (mine && action?.type === 'link') {
@@ -141,6 +226,12 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
       broadcast(room);
     } else if (role === 'desktop' && action?.type === 'result') {
       if (room.online.guard) send(room.online.guard, { t: 'desktop-result', text: String(action.text ?? '').slice(0, 160) });
+    } else if (role === 'desktop' && action?.type === 'ticket') {
+      // Tickets judged by the computer count towards the guard's shift, which is kept on their phone.
+      const { status, reasons, wrong, type, from, to } = action.ticket ?? {};
+      const list = (v) => (Array.isArray(v) ? v.slice(0, 6).map((r) => String(r).slice(0, 160)) : []);
+      const text = (v) => (v ? String(v).slice(0, 60) : null);
+      if (room.online.guard && ['valid', 'invalid', 'check'].includes(status)) send(room.online.guard, { t: 'ticket', ticket: { status, reasons: list(reasons), wrong: list(wrong), type: text(type), from: text(from), to: text(to) } });
     } else if (role === 'desktop' && action?.type === 'signal') {
       const text = rooms.signal(room);
       if (text) for (const ws of [room.online.guard, room.online.desktop]) if (ws) send(ws, { t: 'desktop-result', text });
@@ -171,6 +262,8 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
           return seat(ws, room, msg.role, token);
         }
         if (msg?.t === 'desktop') return offerPairing(ws);
+        if (msg?.t === 'hidden') return void (ws.hidden = msg.on === true);
+        if (['watch', 'unwatch', 'dispatch'].includes(msg?.t)) return desk(ws, msg);
         if (msg?.t === 'act') {
           if (!ws.seat) throw new RoomError('no_seat', 'Join a room first.');
           if (computerAction(ws.seat, msg.action)) return;
@@ -194,9 +287,17 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
       }
     }, 20_000),
     setInterval(() => wss.clients.forEach((ws) => (ws.budget = Math.min(40, ws.budget + 5))), 1000),
-    setInterval(() => rooms.tick().forEach(broadcast), 1000),
     setInterval(() => {
-      rooms.sweep();
+      rooms.tick().forEach(broadcast);
+      rooms.soon().forEach(countdown);
+    }, 1000),
+    setInterval(() => {
+      for (const room of rooms.sweep()) {
+        for (const ws of room.dispatchers) {
+          ws.trains.delete(room);
+          send(ws, { t: 'gone', code: room.code });
+        }
+      }
       try {
         save();
       } catch (err) {

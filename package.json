@@ -15,6 +15,7 @@
     "android:sync": "npm run build && cap sync android"
   },
   "dependencies": {
+    "web-push": "^4.0.0",
     "ws": "^8.23.4"
   },
   "devDependencies": {

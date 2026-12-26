@@ -7,5 +7,5 @@ export default defineConfig({
   root: here('./ui'),
   publicDir: here('../web/public'),
   base: './',
-  build: { outDir: here('./build'), emptyOutDir: true },
+  build: { outDir: here('./build'), emptyOutDir: true, rollupOptions: { input: [here('./ui/index.html'), here('./ui/overlay.html')] } },
 });

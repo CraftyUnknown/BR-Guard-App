@@ -1,0 +1,18 @@
+:root { font: 600 16px/1.25 "Overpass Variable", "Segoe UI", sans-serif; color: #eef3f7; }
+* { box-sizing: border-box; margin: 0; }
+html, body { background: transparent; overflow: hidden; height: 100%; }
+body { display: flex; padding: 12px; user-select: none; }
+body[data-corner^=bottom] { align-items: flex-end; }
+body[data-corner^=top] { align-items: flex-start; }
+#overlay { width: 100%; display: grid; gap: 2px; padding: 10px 16px 9px; border-radius: 12px; background: rgb(13 27 42 / .86); font-variant-numeric: tabular-nums; }
+#overlay:empty { display: none; }
+.now { display: flex; justify-content: space-between; color: #b9c8d5; }
+.next { display: flex; align-items: baseline; gap: 12px; font-size: 27px; line-height: 1.15; }
+.station { min-width: 0; overflow-wrap: anywhere; }
+.track { display: inline-block; margin-left: 8px; padding: 2px 6px 0; border: 2px solid currentColor; border-radius: 6px; font-size: 14px; line-height: 1.2; vertical-align: 4px; }
+.late { color: #ff9a3d; }
+.until { color: #ffd21f; }
+.news { margin-top: 5px; padding: 6px 10px 4px; border-radius: 8px; background: #1f364d; font-size: 19px; overflow-wrap: anywhere; }
+.flash { background: #ffd21f; color: #14202c; animation: flash 1s steps(1) infinite; }
+@keyframes flash { 50% { background: #14202c; color: #ffd21f; } }
+@media (prefers-reduced-motion: reduce) { .flash { animation: none; } }

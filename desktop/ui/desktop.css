@@ -1,7 +1,7 @@
 .desk { padding: 1rem; display: grid; gap: 1.3rem; }
 .desk > header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
 .desk > header div { display: grid; }
-.desk > header span, .option span { color: var(--muted); }
+.desk > header span { color: var(--muted); }
 .desk section { display: grid; gap: .55rem; }
 .desk .banner { border-radius: 8px; }
 .result { padding: .9rem 1rem; border-radius: 10px; background: var(--panel); min-height: 6.2rem; align-content: center; }
@@ -10,9 +10,6 @@
 .result.valid { background: #1d7a43; }
 .result.invalid { background: #b3232a; }
 .result.check { background: #8a5200; }
-.option { display: grid; grid-template-columns: 24px 1fr; gap: 0 .7rem; align-items: center; cursor: pointer; }
-.option span { grid-column: 2; }
-.option input:not([type=radio]) { width: 22px; height: 22px; min-height: 0; margin: 0; accent-color: var(--yellow); }
 .warning { border: 1px solid var(--orange); border-radius: 8px; padding: .6rem .8rem; color: #ffd2a6; }
 .log { display: grid; gap: .3rem; }
 .log time { color: var(--muted); margin-right: .7rem; font-variant-numeric: tabular-nums; }
