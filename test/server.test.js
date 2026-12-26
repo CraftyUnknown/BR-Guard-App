@@ -323,6 +323,27 @@ test('a dispatcher follows several trains and writes to their crews, nothing els
   assert.equal((await a.guard.until((m) => m.room && !m.room.online.dispatcher)).room.online.dispatcher, false);
 });
 
+test('guard and driver write to the dispatcher, who confirms', async () => {
+  const { guard, driver, code } = await pair();
+  driver.act({ type: 'report', text: 'Signal is red' }); // nobody dispatches yet: it waits
+  await guard.until((m) => m.room?.alerts.some((a) => a.to === 'dispatcher'));
+  const desk = await client();
+  desk.send({ t: 'watch', codes: [code] });
+  const mine = (room) => room.alerts.filter((a) => a.to === 'dispatcher').map((a) => [a.from, a.text, a.seen]);
+  assert.deepEqual(mine((await desk.until((m) => m.t === 'train')).room), [['driver', 'Signal is red', false]]);
+  guard.act({ type: 'report', text: 'Held here' });
+  await desk.until((m) => m.t === 'train' && mine(m.room).length === 2);
+  desk.send({ t: 'seen', codes: [code] });
+  assert.deepEqual(mine((await driver.until((m) => m.room && mine(m.room).length === 2 && mine(m.room).every((a) => a[2]))).room), [['driver', 'Signal is red', true], ['guard', 'Held here', true]]);
+  guard.act({ type: 'report', text: '  ' });
+  assert.equal((await guard.until((m) => m.t === 'error')).code, 'invalid');
+  const watcher = await client();
+  watcher.send({ t: 'join', code, role: 'passenger' });
+  assert.deepEqual((await watcher.until((m) => m.room)).room.alerts, []);
+  watcher.act({ type: 'report', text: 'hello' });
+  assert.equal((await watcher.until((m) => m.t === 'error')).code, 'forbidden');
+});
+
 test('notifications go out in the reader’s time zone, only while nobody looks', async () => {
   const { guard, driver } = await pair();
   const sub = { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) } };

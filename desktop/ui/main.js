@@ -1,6 +1,7 @@
 import '@fontsource-variable/overpass';
 import QRCode from 'qrcode';
 import { chooseClick } from '../../shared/auto.js';
+import { doorNotice, DoorTracker, findDoors } from '../../shared/doors.js';
 import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
 import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
@@ -164,7 +165,7 @@ function draw() {
   const cabParts = () => [
     h(`section.result.${config.follow && cabNote.ok ? 'valid' : 'reading'}`, { role: 'status' }, h('strong', {}, !config.follow ? 'Off' : cabNote.ok ? 'Following' : 'Looking'), h('p', {}, config.follow ? cabNote.text : 'The room is not updated from this screen')),
     h('section', {}, h('h2', {}, 'Driver’s screen'),
-      option('follow', 'Update the room from this screen', 'Reads the station, times, delay and platform from the “Stop at” or “Depart” panel, wherever it is on the screen. Nothing is clicked.'),
+      option('follow', 'Update the room from this screen', 'Reads the station, times, delay and platform from the “Stop at”, “Depart” or “Terminate at” panel, and whether the doors are open from their button. Nothing is clicked.'),
       option('add', 'Add missing stations to the timetable', 'When the panel shows a station that this room’s timetable lacks, it is added with its time and platform.'),
       screenPicker()),
     overlayPart(),
@@ -287,21 +288,44 @@ async function check(phoneStatus = null, manual = false) {
   }
 }
 
-const LOOKING = { ok: false, text: 'Looking for the “Stop at” panel on the game screen' };
+const LOOKING = { ok: false, text: 'Looking for the panel with the next station on the game screen' };
 let cabNote = LOOKING;
 let searched = 0;
 let searches = 0;
 let cabArea = null;
 let looks = 0;
+let misses = 0;
 let sent = { key: null, at: 0 };
 const cabTracker = new CabTracker();
 const added = new Set();
+const doorTracker = new DoorTracker();
+let doorBox = null;
+let notices = 0;
+let doors = { open: null, at: 0 };
+
+/** Tells the room whether the train's doors are open: from the button in the driver's bar, else from the notice above. */
+async function followDoors({ pixels, width, height }, frame) {
+  let found = null;
+  if (doorBox) {
+    const near = doorBox.y1 - doorBox.y0;
+    found = findDoors(pixels, width, height, { x0: Math.max(0, doorBox.x0 - near), y0: Math.max(0, doorBox.y0 - near), x1: Math.min(width, doorBox.x1 + near), y1: Math.min(height, doorBox.y1 + near) });
+  }
+  found ??= findDoors(pixels, width, height);
+  doorBox = found?.box ?? null;
+  const open = found ? doorTracker.icon(found.open)
+    : doorTracker.notice(doorNotice(await frame.ocr({ x0: Math.floor(width * 0.3), y0: 0, x1: Math.ceil(width * 0.7), y1: Math.ceil(height * 0.25) }, [1000, 1200, 800][notices++ % 3], 'light')));
+  if (!room || role !== 'cab' || (open === doors.open && Date.now() - doors.at < 20_000)) return;
+  if (connection.act({ type: 'doors', open })) doors = { open, at: Date.now() };
+}
 
 /** Reads the driver's panel: once found, only that part of the screen is looked at. */
 async function followCab() {
   try {
-    const { canvas, width, height } = await capture();
+    const shot = await capture();
+    const { canvas, width, height } = shot;
     const frame = frameFrom(canvas);
+    await followDoors(shot, frame);
+    if (!room) return;
     const known = [...STATIONS, ...DEPOTS];
     const look = async (rect, target) => {
       const words = await frame.ocr(rect, target, 'light');
@@ -316,7 +340,7 @@ async function followCab() {
     // The panel grows with the screen; its letters are read best at the size of a 1300 px high one.
     const scale = 1300 / height;
     // What is hard to read at one size often works at another, so they take turns.
-    if (cabArea) cab = await look(cabArea, (cabArea.x1 - cabArea.x0) * scale * [1.6, 2, 1.3][looks++ % 3]);
+    for (let i = 0; cabArea && !cab && i < 3; i++) cab = await look(cabArea, (cabArea.x1 - cabArea.x0) * scale * [1.6, 2, 1.3][looks++ % 3]);
     // It can be anywhere. Reading the whole screen is slow, so that is not done all the time.
     if (!cab && Date.now() - searched > 3000) {
       cab = await look({ x0: 0, y0: 0, x1: width, y1: height }, width * scale * (searches++ % 2 ? 1.3 : 1));
@@ -329,7 +353,9 @@ async function followCab() {
       x1: Math.min(width, Math.ceil(x1 + line * 3)), y1: Math.min(height, Math.ceil(y1 + line * 2)),
     };
     const before = cabNote.text;
-    if (!cab) cabNote = LOOKING;
+    misses = cab ? 0 : misses + 1;
+    // A single look without it means little.
+    if (!cab) cabNote = cabNote.ok && misses < 3 ? cabNote : LOOKING;
     else if (!cab.station) cabNote = { ok: false, text: `“${cab.unknown}” is not on this room’s timetable` };
     const missing = cabTracker.missing(cab);
     // Each one once: a station taken off by hand stays off.
@@ -338,7 +364,7 @@ async function followCab() {
     const reading = cabTracker.add(cab, room.stops);
     if (reading) {
       const platform = reading.platforms[reading.station];
-      cabNote = { ok: true, text: `${cab.standing ? 'Standing at ' : ''}${reading.station}${platform ? `, platform ${platform}` : ''}. ${cab.standing ? `Departs ${formatTime(reading.departure ?? stop.time)}. ` : ''}${describeDelay(reading.delay)}` };
+      cabNote = { ok: true, text: `${cab.standing ? 'Standing at ' : cab.ends ? 'Terminates at ' : ''}${reading.station}${platform ? `, platform ${platform}` : ''}. ${cab.standing ? `Departs ${formatTime(reading.departure ?? room.stops.find((s) => s.name === reading.station).time)}. ` : ''}${describeDelay(reading.delay)}` };
       const key = JSON.stringify([reading.station, reading.delay, reading.platforms, reading.arrival, reading.departure]);
       if ((key !== sent.key || Date.now() - sent.at > 20_000) && connection.act({ type: 'cab', ...reading })) sent = { key, at: Date.now() };
     }

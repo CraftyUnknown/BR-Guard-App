@@ -105,6 +105,11 @@ export class Rooms {
     for (const to of ROLES) this.#alert(room, 'dispatcher', 'message', text, { to });
   }
 
+  /** The dispatcher has read what the crew wrote. */
+  seenByDispatcher(room) {
+    for (const a of room.alerts) if (a.to === 'dispatcher') a.seen = true;
+  }
+
   /** Links a computer to the room; replaces the one linked before. */
   linkComputer(room, computer) {
     room.touched = this.now();
@@ -143,7 +148,7 @@ export class Rooms {
    * What the driver's screen shows. Only changes against the last report count, so anything
    * a person sets in between is not overwritten by the same report arriving again.
    */
-  syncCab(room, { station, delay, platforms, arrival, departure, clock }) {
+  syncCab(room, { station, delay, standing = false, platforms, arrival, departure, clock }) {
     const index = room.stops.findIndex((s) => s.name === station);
     if (index < 0 || !Number.isInteger(delay) || delay < 0 || delay > 720) throw invalid('That station is not on the timetable.');
     room.touched = room.cab.at = this.now();
@@ -165,6 +170,8 @@ export class Rooms {
     if (moved && room.next !== nextCall(room.stops, index)) this.#moveTo(room, index);
     // Right station confirmed by the driver's screen: no longer a guess by the clock.
     if (moved) room.skipped = false;
+    // Leaving on time does not undo a late arrival: the list of passed stations keeps both.
+    if (standing === true && !moved && !room.cab.standing) stop.arrived = stop.delay;
     if (moved || room.cab.delay !== delay) {
       const change = delay - room.stops[index].delay;
       if (change) {
@@ -172,7 +179,13 @@ export class Rooms {
         this.#alert(room, 'driver', 'delay', `${describeDelay(delay)} - {time} ${station}`, { stop: index, time: room.stops[index].time + delay });
       }
     }
-    Object.assign(room.cab, { station, delay });
+    Object.assign(room.cab, { station, delay, standing: standing === true });
+  }
+
+  /** Whether the train's doors are open, as the driver's screen shows it; null if it does not. */
+  setDoors(room, open) {
+    room.touched = this.now();
+    room.doors = { open: typeof open === 'boolean' ? open : null, at: this.now() };
   }
 
   /** The guard pressed the signal key in the game. Returns what to tell them, or null for a repeat. */
@@ -237,6 +250,13 @@ export class Rooms {
         this.#alert(room, role, 'message', text);
         return;
       }
+      case 'report': {
+        // From guard or driver to whoever dispatches the train, now or later.
+        const text = cleanText(action.text, 200);
+        if (!text) throw invalid('Write a message first.');
+        this.#alert(room, role, 'message', text, { to: 'dispatcher' });
+        return;
+      }
       case 'reply':
         if (role !== 'driver') throw new RoomError('forbidden', 'Only the driver can do that.');
         if (!REPLIES.includes(action.text)) throw invalid('Unknown reply.');
@@ -292,7 +312,6 @@ export class Rooms {
     room.held = null;
   }
 
-  /** Keeps the delays already set when names, times or stops are corrected. */
   /** After the last station the room goes straight on to the next train, if one is waiting. */
   #startQueued(room) {
     if (room.next < room.stops.length || !room.queue.length) return;
@@ -300,21 +319,24 @@ export class Rooms {
     this.onSwitch?.(room);
   }
 
+  /** Keeps the delays already set when names, times or stops are corrected. */
   #replaceTimetable(room, clean) {
     room.version++;
     if (room.next >= room.stops.length) {
       // The last train has terminated, so this is a new one: only unread messages carry over.
       Object.assign(room, { service: clean.service, stops: clean.stops, alerts: room.alerts.filter((a) => !a.seen && a.kind === 'message'), departed: 0 });
-      Object.assign(room.cab, { station: null, delay: null });
+      Object.assign(room.cab, { station: null, delay: null, standing: false });
       this.#moveTo(room, clean.next);
       return;
     }
     let delay = 0;
     for (const s of clean.stops) {
-      const old = room.stops.find((o) => o.name === s.name);
+      // A corrected name is still the same station.
+      const old = room.stops.find((o) => o.name === s.name) ?? room.stops.find((o) => o.time === s.time && !clean.stops.some((c) => c.name === o.name));
       s.platform ??= old?.platform ?? null;
       delay = old?.delay ?? delay;
       s.delay = delay;
+      if (Number.isInteger(old?.arrived)) s.arrived = old.arrived;
     }
     const same = room.stops[room.next]?.name === clean.stops[clean.next].name;
     Object.assign(room, { service: clean.service, stops: clean.stops });
@@ -376,13 +398,14 @@ export class Rooms {
   /** Passengers do not get the messages between guard and driver. */
   view(room, role) {
     const { code, service, stops, next, autoNext, clockOffset, skipped, version, queue } = room;
-    const alerts = role === 'passenger' ? [] : role === 'dispatcher' ? room.alerts.filter((a) => a.from === 'dispatcher' || a.kind === 'reply') : room.alerts;
+    const alerts = role === 'passenger' ? [] : role === 'dispatcher' ? room.alerts.filter((a) => a.from === 'dispatcher' || a.to === 'dispatcher' || a.kind === 'reply') : room.alerts;
     return {
       code, service, stops, next, alerts, autoNext, clockOffset, skipped, version, queue,
       terminated: next >= stops.length,
       online: { guard: !!room.online.guard, driver: !!room.online.driver, dispatcher: room.dispatchers.size > 0 },
       ...Object.fromEntries(COMPUTERS.map((c) => [c, { linked: !!room.tokens[c], online: !!room.online[c], auto: !!room.computerAuto[c] }])),
       followingCab: this.#cabFresh(room),
+      doors: room.online.cab && room.computerAuto.cab !== false && room.doors && this.now() - room.doors.at < CAB_FRESH ? room.doors.open : null,
     };
   }
 

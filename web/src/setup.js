@@ -1,15 +1,13 @@
 import { SERVICE_TYPES, mergeStops } from '../../shared/timetable.js';
-import { DEPOTS, STATIONS } from '../../shared/network.js';
+import { fillStations, knownNames } from '../../shared/stations.js';
 import { nextCall } from '../../shared/calls.js';
 import { formatTime, parseTime } from '../../shared/time.js';
 import { h, store, toast } from './dom.js';
 import { readTimetable, warmUp } from './ocr.js';
 
-// Not on the network map, but on the driver's timetable
-
 // Every station of the network map, plus any other name you confirmed, helps the reader with
 // names that are crossed out.
-const knownStations = () => [...new Set([...(store.get('stations') ?? []), ...STATIONS, ...DEPOTS])];
+const knownStations = () => knownNames(store.get('stations') ?? []);
 const remember = (names) => store.set('stations', [...new Set([...names, ...(store.get('stations') ?? [])])].slice(0, 300));
 
 /** Timetable form, used both to create a room and to edit it later. */
@@ -37,7 +35,7 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
     status.className = 'status busy';
     status.textContent = 'Reading the timetable';
     try {
-      const found = await readTimetable(file, knownStations());
+      const found = fillStations(await readTimetable(file, knownStations()), knownStations());
       if (!found.length) {
         status.className = 'status bad';
         status.textContent = 'No stations found. Open the Schedule panel in the game, fill the picture with it and try again, or add stations by hand.';
@@ -45,11 +43,13 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
         return;
       }
       const fresh = !stops.length;
-      stops = fresh ? found : mergeStops(stops, found);
+      // A second picture can name the neighbours, which makes the rest clearer.
+      stops = fresh ? found : fillStations(mergeStops(stops, found), knownStations());
       if (fresh) next = Math.max(0, found.findIndex((s) => !s.called && !s.pass));
       const gaps = stops.filter((s) => !s.name || s.time === null).length;
-      status.className = gaps ? 'status bad' : 'status';
-      status.textContent = gaps ? `Found ${stops.length} stations. ${gaps} still need a name or time.` : `Found ${stops.length} stations. Check them before you continue.`;
+      const unsure = stops.filter((s) => s.name && s.suggestions && s.read === undefined).length;
+      status.className = gaps || unsure ? 'status bad' : 'status';
+      status.textContent = unsure && !gaps ? `Found ${stops.length} stations. ${unsure} ${unsure > 1 ? 'are' : 'is'} not a known station. Pick a suggestion or correct the name.` : gaps ? `Found ${stops.length} stations. ${gaps} still need a name or time.` : `Found ${stops.length} stations. Check them before you continue.`;
       review.hidden = false;
       draw();
     } catch (err) {
@@ -76,7 +76,15 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
             },
             onblur: (e) => s.time !== null && (e.target.value = formatTime(s.time)),
           }),
-          h('input.name', { value: s.name, placeholder: 'Station name', maxLength: 40, 'aria-label': 'Station name', list: 'stations', oninput: (e) => (s.name = e.target.value) }),
+          h('input.name', { value: s.name, placeholder: 'Station name', maxLength: 40, 'aria-label': 'Station name', list: 'stations', className: s.suggestions && s.read === undefined ? 'name missing' : 'name',
+            oninput: (e) => {
+              s.name = e.target.value;
+              // Typed by hand: nothing to suggest any more.
+              delete s.suggestions;
+              delete s.read;
+              e.target.classList.remove('missing');
+              e.target.closest('li').querySelector('.suggest')?.remove();
+            } }),
           s.pass || s.passed ? h('label.passes', {},
             h('input', { type: 'checkbox', checked: s.pass, onchange: (e) => { s.pass = e.target.checked; s.passed = true; if (next === i && s.pass) next = Math.min(nextCall(stops, i), stops.length - 1); draw(); } }), 'Passes without stopping') : null,
           // Only stops that have one on the driver's timetable; emptying it removes it.
@@ -84,6 +92,9 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
             h('input.time', { value: formatTime(s.arrival), inputMode: 'numeric', maxLength: 5, 'aria-label': `Arrival time at ${s.name || 'this station'}`,
               oninput: (e) => (s.arrival = parseTime(e.target.value.replace(/^(\d{1,2})(\d{2})$/, '$1:$2'))),
             })) : null,
+          s.suggestions && (s.read !== undefined || s.suggestions.length) ? h('div.suggest', {},
+            h('span', {}, s.read ? `Read as “${s.read}”` : s.read === '' ? 'Not legible, filled in from the map' : s.name ? 'Did you mean' : 'Maybe'),
+            ...s.suggestions.map((name) => h('button', { type: 'button', onclick: () => { s.name = name; delete s.suggestions; delete s.read; draw(); } }, name))) : null,
           h('button.quiet', { type: 'button', 'aria-label': `Remove ${s.name || 'station'}`, onclick: () => { stops.splice(i, 1); if (next > i || next >= stops.length) next = Math.max(0, next - 1); draw(); } }, '✕'),
         ),
       ),
