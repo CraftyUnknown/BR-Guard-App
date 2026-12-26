@@ -1,3 +1,4 @@
+import { callsOnly } from '../../shared/calls.js';
 import { STATIONS } from '../../shared/network.js';
 import { CLASSES, MAX_PASSENGERS, TICKET_TYPES, lastDay } from '../../shared/sold.js';
 import { showDate } from '../../shared/time.js';
@@ -12,8 +13,9 @@ const clock = (at) => new Date(at).toTimeString().slice(0, 5);
 
 /** Form for a new ticket. Starts with the stations of this train. */
 export function openSell(room, act) {
-  const stops = room.stops.map((s) => s.name);
-  const here = Math.min(room.next, stops.length - 1);
+  const calls = callsOnly(room.stops, room.next);
+  const stops = calls.stops.map((s) => s.name);
+  const here = Math.min(calls.next, stops.length - 1);
   const others = STATIONS.filter((s) => !stops.includes(s)).sort();
   const pick = (id, chosen) => h('select', { id, required: true },
     h('optgroup', { label: 'This train' }, ...stops.map((s, i) => h('option', { value: s, selected: i === chosen }, s))),

@@ -1,5 +1,6 @@
 import { SERVICE_TYPES, mergeStops } from '../../shared/timetable.js';
 import { STATIONS } from '../../shared/network.js';
+import { nextCall } from '../../shared/calls.js';
 import { formatTime, parseTime } from '../../shared/time.js';
 import { h, store, toast } from './dom.js';
 import { readTimetable, warmUp } from './ocr.js';
@@ -46,7 +47,7 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
       }
       const fresh = !stops.length;
       stops = fresh ? found : mergeStops(stops, found);
-      if (fresh) next = Math.max(0, found.findIndex((s) => !s.called));
+      if (fresh) next = Math.max(0, found.findIndex((s) => !s.called && !s.pass));
       const gaps = stops.filter((s) => !s.name || s.time === null).length;
       status.className = gaps ? 'status bad' : 'status';
       status.textContent = gaps ? `Found ${stops.length} stations. ${gaps} still need a name or time.` : `Found ${stops.length} stations. Check them before you continue.`;
@@ -66,7 +67,7 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
       ...stops.map((s, i) =>
         h('li', {},
           h('label.next-pick', { title: 'Next station' },
-            h('input', { type: 'radio', name: 'next', checked: i === next, 'aria-label': `${s.name || 'This station'} is next`, onchange: () => (next = i) }),
+            h('input', { type: 'radio', name: 'next', disabled: s.pass === true, checked: i === next, 'aria-label': `${s.name || 'This station'} is next`, onchange: () => (next = i) }),
           ),
           h('input.time', { value: s.time === null ? '' : formatTime(s.time), placeholder: '00:00', inputMode: 'numeric', maxLength: 5, 'aria-label': 'Departure time', className: s.time === null ? 'time missing' : 'time',
             oninput: (e) => {
@@ -77,6 +78,13 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
             onblur: (e) => s.time !== null && (e.target.value = formatTime(s.time)),
           }),
           h('input.name', { value: s.name, placeholder: 'Station name', maxLength: 40, 'aria-label': 'Station name', list: 'stations', oninput: (e) => (s.name = e.target.value) }),
+          s.pass || s.passed ? h('label.passes', {},
+            h('input', { type: 'checkbox', checked: s.pass, onchange: (e) => { s.pass = e.target.checked; s.passed = true; if (next === i && s.pass) next = Math.min(nextCall(stops, i), stops.length - 1); draw(); } }), 'Passes without stopping') : null,
+          // Only stops that have one on the driver's timetable; emptying it removes it.
+          Number.isInteger(s.arrival) ? h('label.arrival', {}, 'Arrives',
+            h('input.time', { value: formatTime(s.arrival), inputMode: 'numeric', maxLength: 5, 'aria-label': `Arrival time at ${s.name || 'this station'}`,
+              oninput: (e) => (s.arrival = parseTime(e.target.value.replace(/^(\d{1,2})(\d{2})$/, '$1:$2'))),
+            })) : null,
           h('button.quiet', { type: 'button', 'aria-label': `Remove ${s.name || 'station'}`, onclick: () => { stops.splice(i, 1); if (next > i || next >= stops.length) next = Math.max(0, next - 1); draw(); } }, '✕'),
         ),
       ),
@@ -85,7 +93,7 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
 
   review.append(
     h('h2', {}, 'Stations'),
-    h('p.hint', {}, 'Mark the next station with the dot on the left. Fix anything that was misread. Times here are as shown in the game; the room converts them to your time zone.'),
+    h('p.hint', {}, 'Mark the next station with the dot on the left. Where the train only passes, there is no choice. Fix anything that was misread. Times here are as shown in the game; the room converts them to your time zone.'),
     list,
     h('datalist', { id: 'stations' }, ...knownStations().map((s) => h('option', { value: s }))),
     h('button.quiet', { type: 'button', onclick: () => { stops.push({ name: '', time: null }); draw(); list.lastChild.querySelector('.name').focus(); } }, 'Add a station'),
@@ -96,9 +104,9 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
   return h('form.setup', {
       onsubmit: (e) => {
         e.preventDefault();
-        const clean = stops.map((s) => ({ name: s.name.trim(), time: s.time, platform: s.platform ?? null }));
+        const clean = stops.map((s) => ({ name: s.name.trim(), time: s.time, platform: s.platform ?? null, arrival: s.arrival ?? null, pass: s.pass === true }));
         const bad = clean.find((s) => !s.name || s.time === null);
-        if (clean.length < 2) return toast('Add at least two stations first.', 'bad');
+        if (clean.filter((s) => !s.pass).length < 2) return toast('Add at least two stations first.', 'bad');
         if (bad) return toast(bad.name ? `${bad.name} needs a departure time.` : 'Every station needs a name.', 'bad');
         remember(clean.map((s) => s.name));
         onSubmit({ service: service.value, stops: clean, next });

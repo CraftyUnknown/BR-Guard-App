@@ -183,6 +183,8 @@ function act(action) {
   return sent;
 }
 
+addEventListener('room-redraw', () => screen === 'room' && room && drawRoom());
+
 function drawRoom() {
   // Keep the list where the reader left it when an update arrives.
   const top = app.querySelector('.line')?.scrollTop ?? 0;

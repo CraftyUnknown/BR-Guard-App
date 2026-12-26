@@ -43,6 +43,7 @@ export function followRoom(shift, before, room) {
     changed = delete shift.stops[`${train}:${i}`] || changed;
   }
   for (let i = before.next; i < next; i++) {
+    if (before.stops[i].pass) continue;
     shift.stops[`${train}:${i}`] = before.stops[i].delay;
     changed = true;
   }

@@ -66,6 +66,12 @@ input[type=radio] { accent-color: var(--yellow); width: 22px; height: 22px; marg
 .edit-stops li { display: grid; grid-template-columns: auto 5.2rem 1fr auto; gap: .5rem; align-items: center; }
 .edit-stops .quiet { padding: 0; width: 40px; }
 .edit-stops .time { font-variant-numeric: tabular-nums; text-align: center; }
+.edit-stops li > .quiet { grid-column: 4; grid-row: 1; }
+.edit-stops .passes input { flex: none; width: 22px; height: 22px; min-height: 0; margin: 0; accent-color: var(--yellow); }
+.edit-stops .passes { grid-row: 2; grid-column: 2 / 4; min-height: 36px; display: flex; align-items: center; gap: .6rem; color: var(--muted); }
+.edit-stops .arrival { grid-column: 2 / 4; grid-row: 2; display: flex; align-items: center; gap: .6rem; color: var(--muted); }
+.edit-stops .passes ~ .arrival { grid-row: 3; }
+.edit-stops .arrival .time { width: 5.2rem; min-height: 40px; }
 .edit-stops .missing { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
 .next-pick { display: grid; place-items: center; width: 34px; height: 48px; }
 
@@ -110,11 +116,16 @@ input[type=radio] { accent-color: var(--yellow); width: 22px; height: 22px; marg
 .dot { position: relative; align-self: stretch; }
 .dot::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 6px; margin-left: -3px; background: var(--text); }
 .dot::after { content: ""; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--text); }
-.line:not(.show-passed) .stop.next .dot::before, .stop:first-child .dot::before { top: 50%; }
+.line:not(.show-passed) .stop.first .dot::before, .stop:first-child .dot::before { top: 50%; }
 .stop.last .dot::before { bottom: 50%; }
-.line:not(.show-passed) .stop.next.last .dot::before { display: none; }
+.line:not(.show-passed) .stop.first.last .dot::before { display: none; }
+.stop.passing .row { min-height: 52px; }
+.stop.passing .times, .stop.passing .name { font-size: 1.1rem; font-weight: 500; font-style: italic; color: var(--muted); }
+.stop.passing .name small { font-size: .85rem; margin-top: 0; }
+.stop.passing .dot::after { width: 14px; height: 14px; }
 .stop.next .row { min-height: clamp(96px, 19vh, 170px); }
 .stop.next .times, .stop.next .name { font-size: clamp(1.9rem, 7.4vw, 4.2rem); font-weight: 800; }
+.stop .name small.arrives { color: var(--muted); font-variant-numeric: tabular-nums; }
 .stop.next .name small { color: var(--yellow); font-weight: 700; }
 .stop.next .dot::after { width: 36px; height: 36px; background: var(--yellow); border: 6px solid var(--bg); box-shadow: 0 0 0 4px var(--yellow); }
 .done { padding: 2rem 1rem; font-size: 1.4rem; font-weight: 700; }

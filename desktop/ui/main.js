@@ -1,7 +1,7 @@
 import '@fontsource-variable/overpass';
 import QRCode from 'qrcode';
 import { chooseClick } from '../../shared/auto.js';
-import { CabTracker, parseCab } from '../../shared/cab.js';
+import { CabTracker, parseCab, timeIn } from '../../shared/cab.js';
 import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
@@ -309,6 +309,12 @@ async function followCab() {
       cab = await look({ x0: 0, y0: 0, x1: width, y1: height }, width * scale * (searches++ % 2 ? 1.3 : 1));
       searched = Date.now();
     }
+    const stop = room?.stops.find((s) => s.name === cab?.station);
+    if (stop && cab.spot && cab.arrival === null && !Number.isInteger(stop.arrival)) {
+      const { h: line, ...at } = cab.spot;
+      const spot = { x0: at.x0, y0: Math.max(0, at.y0), x1: Math.min(width, at.x1), y1: Math.min(height, at.y1) };
+      if (spot.x1 > spot.x0) cab.arrival = timeIn(await frame.ocr(spot, ((spot.x1 - spot.x0) * 50) / line, 'light'));
+    }
     if (!room || role !== 'cab') return;
     const { x0, y0, x1, y1, h: line } = cab?.box ?? {};
     if (cab) cabArea = {
@@ -322,7 +328,7 @@ async function followCab() {
     if (reading) {
       const platform = reading.platforms[reading.station];
       cabNote = { ok: true, text: `${reading.station}${platform ? `, platform ${platform}` : ''}. ${describeDelay(reading.delay)}` };
-      const key = JSON.stringify([reading.station, reading.delay, reading.platforms]);
+      const key = JSON.stringify([reading.station, reading.delay, reading.platforms, reading.arrival]);
       if ((key !== sent.key || Date.now() - sent.at > 20_000) && connection.act({ type: 'cab', ...reading })) sent = { key, at: Date.now() };
     }
     if (before !== cabNote.text) draw();

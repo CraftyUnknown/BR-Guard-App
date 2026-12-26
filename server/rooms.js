@@ -1,6 +1,7 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { SERVICE_TYPES } from '../shared/timetable.js';
-import { describeDelay, isOver, ukMinutes } from '../shared/time.js';
+import { lastCall, nextCall } from '../shared/calls.js';
+import { arrivalBefore, describeDelay, isOver, ukMinutes } from '../shared/time.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROLES = ['guard', 'driver'];
@@ -40,10 +41,13 @@ function cleanTimetable({ service, stops, next }) {
     const name = cleanText(s?.name, 40);
     if (!name) throw invalid('Every station needs a name.');
     if (!Number.isInteger(s.time) || s.time < 0 || s.time > 1439) throw invalid(`${name} needs a departure time.`);
-    return { name, time: s.time, delay: 0, platform: PLATFORM.test(s.platform ?? '') ? s.platform : null };
+    return { name, time: s.time, delay: 0, platform: PLATFORM.test(s.platform ?? '') ? s.platform : null, arrival: arrivalBefore(s.arrival, s.time), pass: s.pass === true };
   });
+  // A train ends where it stops.
+  cleaned.at(-1).pass = false;
+  if (cleaned.filter((s) => !s.pass).length < 2) throw invalid('The train has to stop at two stations or more.');
   const index = Number.isInteger(next) && next >= 0 && next < cleaned.length ? next : 0;
-  return { service, stops: cleaned, next: index };
+  return { service, stops: cleaned, next: nextCall(cleaned, index) };
 }
 
 export class Rooms {
@@ -116,7 +120,7 @@ export class Rooms {
    * What the driver's screen shows. Only changes against the last report count, so anything
    * a person sets in between is not overwritten by the same report arriving again.
    */
-  syncCab(room, { station, delay, platforms, clock }) {
+  syncCab(room, { station, delay, platforms, arrival, clock }) {
     const index = room.stops.findIndex((s) => s.name === station);
     if (index < 0 || !Number.isInteger(delay) || delay < 0 || delay > 720) throw invalid('That station is not on the timetable.');
     room.touched = room.cab.at = this.now();
@@ -128,8 +132,10 @@ export class Rooms {
       const p = platforms?.[s.name];
       if (PLATFORM.test(p ?? '')) s.platform = p;
     }
+    const stop = room.stops[index];
+    stop.arrival = arrivalBefore(arrival, stop.time) ?? stop.arrival;
     const moved = room.cab.station !== station;
-    if (moved && room.next !== index) this.#moveTo(room, index);
+    if (moved && room.next !== nextCall(room.stops, index)) this.#moveTo(room, index);
     // Right station confirmed by the driver's screen: no longer a guess by the clock.
     if (moved) room.skipped = false;
     if (moved || room.cab.delay !== delay) {
@@ -150,7 +156,7 @@ export class Rooms {
       // The clock moved on by itself. The train is at whichever departure is closer to now.
       const clock = ukMinutes(this.now()) + room.clockOffset;
       const away = (s) => Math.abs(((((clock - s.time - s.delay + 720) % 1440) + 1440) % 1440) - 720);
-      if (index === room.stops.length || away(room.stops[index - 1]) <= away(room.stops[index])) index--;
+      if (index === room.stops.length || away(room.stops[lastCall(room.stops, index)] ?? room.stops[index]) <= away(room.stops[index])) index = Math.max(0, lastCall(room.stops, index));
     }
     const s = room.stops[index];
     if (!s || index === room.stops.length - 1) return 'Signal heard, but this is the last station';
@@ -223,7 +229,7 @@ export class Rooms {
         stop();
         this.#moveTo(room, action.stop);
         // Picked by hand: stay here until someone moves on, even if its time is over.
-        room.held = action.stop;
+        room.held = room.next;
         return;
       case 'autoNext':
         room.autoNext = action.on === true;
@@ -254,7 +260,7 @@ export class Rooms {
   }
 
   #moveTo(room, index) {
-    room.next = index;
+    room.next = nextCall(room.stops, index);
     room.skipped = false;
     room.held = null;
   }
@@ -304,7 +310,7 @@ export class Rooms {
       const clock = ukMinutes(this.now()) + room.clockOffset;
       const start = room.next;
       // Past the last station the train has terminated.
-      while (room.next <= last && isOver(room.stops[room.next], clock)) room.next++;
+      while (room.next <= last && isOver(room.stops[room.next], clock)) room.next = nextCall(room.stops, room.next + 1);
       if (room.next === start) continue;
       room.skipped = true;
       this.#startQueued(room);

@@ -105,9 +105,9 @@ export async function readTimetable(file, known) {
       const seeThrough = !isApp && 'left' in rows[0];
       const closer = await look(rect, Math.min(1800, (rect.x1 - rect.x0) * 2), seeThrough ? [...frame.passes, 'light'] : frame.passes);
       const score = (list) => list.length + list.filter((r) => r.time !== null).length + list.filter((r) => r.platform).length;
-      if (seeThrough) rows = score(closer) >= score(rows) ? fillGaps(closer, rows) : fillGaps(rows, closer);
+      if (seeThrough || 'left' in rows[0]) rows = score(closer) >= score(rows) ? fillGaps(closer, rows) : fillGaps(rows, closer);
       else rows = score(closer) > score(rows) ? closer : mergeStops(rows, closer.filter((c) => rows.some((r) => r.time === null && r.name === c.name)));
     }
   }
-  return rows.map(({ name, time, platform = null, left, box }) => ({ name, time, platform, called: left ?? frame.struck(box) }));
+  return rows.map(({ name, time, arrival = null, platform = null, pass = false, left, box }) => ({ name, time, arrival, platform, pass, called: left ?? frame.struck(box) }));
 }

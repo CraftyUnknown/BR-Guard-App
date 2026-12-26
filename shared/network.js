@@ -1,3 +1,4 @@
+import { isBehind } from './calls.js';
 import { bestMatch, letters } from './text.js';
 import { ukMinutes } from './time.js';
 
@@ -109,10 +110,11 @@ const DWELL = 0.5;
  * Returns { x, y, angle, at } or { x, y, angle, from, to }, or null if none of its stations are on the map.
  */
 export function trainPosition({ service, stops, next, clockOffset = 0, skipped = false }, now = Date.now()) {
-  const known = stops.map((s, i) => ({ i, name: findStation(s.name), leaves: s.time + s.delay })).filter((s) => s.name);
+  const known = stops.map((s, i) => ({ i, name: findStation(s.name), pass: s.pass, leaves: s.time + s.delay })).filter((s) => s.name);
   if (!known.length) return null;
-  const ahead = known.find((s) => s.i >= next);
-  const behind = known.findLast((s) => s.i < next);
+  const clock = ukMinutes(now) + clockOffset + ((now / 1000) % 60) / 60;
+  const ahead = known.find((s) => s.i >= next || !isBehind(stops, next, s.i, Math.floor(clock)));
+  const behind = known.findLast((s) => s.i < (ahead?.i ?? next));
   const standing = (s) => {
     const [x, y] = stationPoint(s.name, service);
     return { x, y, angle: null, at: s.name };
@@ -122,10 +124,9 @@ export function trainPosition({ service, stops, next, clockOffset = 0, skipped =
   const path = route(behind.name, ahead.name, service);
   if (!path) return standing(ahead);
 
-  const clock = ukMinutes(now) + clockOffset + ((now / 1000) % 60) / 60;
   // Moved on by the clock: that happens when the departure minute ends, not when it starts.
-  const left = behind.leaves + (skipped ? 1 : 0);
-  const travel = Math.max(0.5, apart(ahead.leaves, left) - DWELL);
+  const left = behind.leaves + (skipped || behind.pass ? 1 : 0);
+  const travel = Math.max(0.5, apart(ahead.leaves + (ahead.pass ? 1 : 0), left) - (ahead.pass ? 0 : DWELL));
   const done = Math.min(1, Math.max(0, apart(clock, left) / travel));
   if (done === 1) return standing(ahead);
   let rest = size(path.points) * done;

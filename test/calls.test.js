@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Rooms } from '../server/rooms.js';
+import { callsOnly, isBehind, lastCall, nextCall } from '../shared/calls.js';
+import { trainPosition } from '../shared/network.js';
+import { followRoom, newShift } from '../shared/shift.js';
+import { judgeSold } from '../shared/sold.js';
+import { validateTicket } from '../shared/ticket.js';
+
+const at = (hhmm) => Date.parse(`2026-12-26T${hhmm}:20Z`);
+const stops = [['Fortis Green', 1333], ['Henley Park', 1334, true], ['Leaton', 1340], ['Bawtry Road', 1341, true], ['Belmond Green', 1344]].map(([name, time, pass = false]) => ({ name, time, pass }));
+const timetable = { service: 'Commuter', next: 0, stops };
+const open = (time) => {
+  const clock = { now: at(time) };
+  const rooms = new Rooms(() => clock.now);
+  const { room } = rooms.create('guard', structuredClone(timetable));
+  room.online.guard = {};
+  return { rooms, room, clock };
+};
+
+test('the next station is always one where the train stops', () => {
+  const { rooms, room, clock } = open('22:13');
+  rooms.act(room, 'guard', { type: 'depart', stop: 0 });
+  assert.equal(room.next, 2);
+  rooms.act(room, 'guard', { type: 'next', stop: 1 });
+  assert.equal(room.next, 2);
+  rooms.act(room, 'guard', { type: 'next', stop: 0 });
+  room.held = null;
+  clock.now = at('22:14');
+  rooms.tick();
+  assert.deepEqual([room.next, room.skipped], [2, true], 'moved on by the clock');
+  room.autoNext = false;
+  assert.match(rooms.signal(room), /depart Fortis Green/);
+});
+
+test('a train needs two stops and ends at one', () => {
+  const rooms = new Rooms();
+  const make = (list) => rooms.create('guard', { ...timetable, stops: list }).room.stops.map((s) => s.pass);
+  assert.deepEqual(make([stops[0], stops[1]]), [false, false]);
+  assert.throws(() => make([stops[1], stops[1], stops[2]]), /two stations/);
+});
+
+test('passed stations fall behind by the clock while under way', () => {
+  assert.deepEqual([nextCall(stops, 1), nextCall(stops, 5), lastCall(stops, 2), lastCall(stops, 0)], [2, 5, 0, -1]);
+  assert.deepEqual([1334, 1335].map((clock) => isBehind(stops, 2, 1, clock)), [false, true]);
+  assert.equal(isBehind(stops, 4, 1, 1334), true, 'the stop after it was left already');
+  assert.deepEqual(callsOnly(stops, 4), { stops: [stops[0], stops[2], stops[4]], next: 2 });
+});
+
+test('the map goes by the passed station', () => {
+  const room = { ...timetable, stops: stops.map((s) => ({ ...s, delay: 0 })), next: 2 };
+  assert.equal(trainPosition(room, at('22:14')).to, 'Henley Park');
+  assert.deepEqual([trainPosition(room, at('22:17')).from, trainPosition(room, at('22:17')).to], ['Henley Park', 'Leaton']);
+});
+
+test('tickets to a passed station are not good on this train', () => {
+  const sold = { date: '2026-12-26', from: 'Fortis Green', to: 'Henley Park', type: 'Single' };
+  assert.match(judgeSold(sold, { stops, next: 0 }, '2026-12-26').reasons[0], /does not stop at Henley Park/);
+  assert.equal(judgeSold({ ...sold, to: 'Leaton' }, { stops, next: 2 }, '2026-12-26').status, 'valid');
+  const game = { kind: 'eticket', type: 'Off-Peak Single', tariff: 'offpeak', trip: 'single', from: 'Fortis Green', to: 'Henley Park', date: '2026-12-26', discount: null };
+  assert.match(validateTicket(game, { stops, next: 0, today: '2026-12-26' }).reasons[0], /passes Henley Park without stopping/);
+});
+
+test('only stops count in the shift', () => {
+  const shift = newShift();
+  const before = { code: 'A', version: 1, next: 0, stops: stops.map((s) => ({ ...s, delay: 0 })) };
+  followRoom(shift, before, { ...before, next: 4 });
+  assert.equal(Object.keys(shift.stops).length, 2);
+});
