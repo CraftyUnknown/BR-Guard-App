@@ -142,3 +142,34 @@ export function sameSpots(a, b, boxes) {
     return n > 0 && changed / n < 0.02;
   });
 }
+
+/**
+ * For light text on a see-through panel: black where a pixel is brighter than its
+ * surroundings, white elsewhere. The scene behind and around the panel then no longer matters.
+ */
+export function lightText(rgba, width, height, radius = 14) {
+  const lum = new Uint8Array(width * height);
+  const sums = new Float64Array((width + 1) * (height + 1));
+  for (let y = 0, p = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++, p++) {
+      // The strongest channel, so that red letters count as light too
+      lum[p] = Math.max(rgba[p * 4], rgba[p * 4 + 1], rgba[p * 4 + 2]);
+      row += lum[p];
+      sums[(y + 1) * (width + 1) + x + 1] = sums[y * (width + 1) + x + 1] + row;
+    }
+  }
+  const out = new Uint8Array(width * height);
+  for (let y = 0, p = 0; y < height; y++) {
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(height, y + radius + 1);
+    for (let x = 0; x < width; x++, p++) {
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(width, x + radius + 1);
+      const w = width + 1;
+      const mean = (sums[y1 * w + x1] - sums[y0 * w + x1] - sums[y1 * w + x0] + sums[y0 * w + x0]) / ((y1 - y0) * (x1 - x0));
+      out[p] = Math.max(0, 255 - Math.max(0, lum[p] - mean - 12) * 3);
+    }
+  }
+  return out;
+}

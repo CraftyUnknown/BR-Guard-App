@@ -3,7 +3,8 @@
 import { writeFileSync } from 'node:fs';
 import sharp from 'sharp';
 import { createWorker } from 'tesseract.js';
-import { channelPass, textColour, wordsFrom } from '../shared/ocr-image.js';
+import { channelPass, findAcceptButton, lightText, textColour, wordsFrom } from '../shared/ocr-image.js';
+import { locateCards } from '../shared/locate.js';
 import { readFrame } from '../shared/scan.js';
 
 const dir = process.argv[2];
@@ -15,7 +16,11 @@ for (let i = 1; i <= 6; i++) {
   const { data, info } = await sharp(`${dir}/img${i}.png`).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const reads = [];
   const colours = [];
+  const cards = locateCards(data, info.width, info.height);
+  const accept = findAcceptButton(data, info.width, info.height);
   const frame = {
+    accept,
+    cards: () => cards,
     width: info.width,
     height: info.height,
     colourOf(box) {
@@ -37,14 +42,25 @@ for (let i = 1; i <= 6; i++) {
         x0: Math.round(o.x0 * k + rect.x0), x1: Math.round(o.x1 * k + rect.x0),
         y0: Math.round(o.y0 * k + rect.y0), y1: Math.round(o.y1 * k + rect.y0),
       }));
-      reads.push({ look: rect.x1 - rect.x0 === info.width ? 'full' : 'zoom', pass, words });
+      reads.push({ rect: Object.values(rect).join(), pass, words });
       return words;
     },
   };
   if (i === 1) {
     const full = { x0: 0, y0: 0, x1: info.width, y1: info.height };
     await Promise.all(['grey', 'min'].map((p) => frame.ocr(full, 2200, p)));
-  } else await readFrame(frame, stops);
-  writeFileSync(`test/fixtures/screen${i}.json`, JSON.stringify({ width: info.width, height: info.height, reads, colours }));
+  } else {
+    await readFrame(frame, stops); // quick: cards found by colour
+    await readFrame({ ...frame, cards: () => [] }, stops); // slow: whole picture searched
+  }
+  writeFileSync(`test/fixtures/screen${i}.json`, JSON.stringify({ width: info.width, height: info.height, cards, accept, reads, colours }));
+}
+
+// The driver's panel, from cab.jpg in the same folder
+{
+  const { data, info } = await sharp(`${dir}/cab.jpg`).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const png = await sharp(Buffer.from(lightText(data, info.width, info.height)), { raw: { width: info.width, height: info.height, channels: 1 } }).png().toBuffer();
+  const words = wordsFrom((await worker.recognize(png, {}, { blocks: true })).data);
+  writeFileSync('test/fixtures/cab.json', JSON.stringify(words));
 }
 await worker.terminate();

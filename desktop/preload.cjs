@@ -5,5 +5,7 @@ contextBridge.exposeInMainWorld('desktop', {
   capture: (id) => ipcRenderer.invoke('capture', id),
   click: (id, x, y) => ipcRenderer.invoke('click', id, x, y),
   arm: (on) => ipcRenderer.invoke('arm', on),
+  listen: (on) => ipcRenderer.invoke('listen', on),
+  onSignal: (fn) => ipcRenderer.on('signal', () => fn()),
   onStop: (fn) => ipcRenderer.on('stop', () => fn()),
 });

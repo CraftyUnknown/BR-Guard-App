@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { TicketTracker, validateTicket } from '../shared/ticket.js';
-import { formatTime, parseTime } from '../shared/time.js';
+import { alertText, formatTime, isOver, parseTime, ukMinutes, zoneShift } from '../shared/time.js';
 import { mergeStops } from '../shared/timetable.js';
 
 const stops = ['A Town', 'B Town', 'C Town', 'D Town'].map((name) => ({ name }));
@@ -55,4 +55,34 @@ test('second timetable photo merges, across midnight too', () => {
   const a = [{ name: 'Alderly', time: 1430 }, { name: 'Bramford', time: null }];
   const b = [{ name: 'Bramford', time: 1436 }, { name: 'Bramforth', time: 5 }];
   assert.deepEqual(mergeStops(a, b).map((s) => s.name), ['Alderly', 'Bramford', 'Bramforth']);
+});
+
+test('a station skipped only by the clock is left for a person to judge', () => {
+  assert.equal(check({ to: 'B Town' }, { skipped: true }).status, 'check');
+  assert.equal(check({ to: 'B Town' }, { next: 3, skipped: true }).status, 'invalid');
+});
+
+test('departure minutes, midnight and a clock that is far off', () => {
+  assert.ok(!isOver({ time: 1016, delay: 0 }, 1016));
+  assert.ok(isOver({ time: 1016, delay: 0 }, 1017));
+  assert.ok(isOver({ time: 1438, delay: 3 }, 2));
+  assert.ok(!isOver({ time: 5, delay: 0 }, 1435));
+  assert.ok(!isOver({ time: 600, delay: 0 }, 1000));
+  assert.equal(ukMinutes(Date.parse('2026-07-01T12:00:00Z')), 13 * 60);
+});
+
+test('game times become device times', () => {
+  const zone = process.env.TZ;
+  const noon = new Date('2026-12-26T12:00:00Z');
+  for (const [tz, shift] of [['Europe/London', 0], ['Europe/Vienna', 60], ['America/New_York', -300], ['Asia/Kolkata', 330], ['Pacific/Auckland', -660]]) {
+    process.env.TZ = tz;
+    assert.equal(zoneShift(0, noon), shift, tz);
+  }
+  process.env.TZ = 'Europe/Vienna';
+  assert.equal(zoneShift(60, noon), 0, 'game clock already matches the device');
+  assert.equal(zoneShift(0, new Date('2026-12-26T23:30:00Z')), 60, 'across midnight');
+  if (zone === undefined) delete process.env.TZ;
+  else process.env.TZ = zone;
+  assert.equal(alertText({ text: '{time} Leaton - Depart', time: 1430 }, 60), '00:50 Leaton - Depart');
+  assert.equal(alertText({ text: 'Say {time}', time: null }, 60), 'Say {time}');
 });

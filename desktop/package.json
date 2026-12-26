@@ -8,7 +8,7 @@
   "type": "module",
   "main": "main.js",
   "scripts": {
-    "ui": "cd .. && npm run assets && vite build --config desktop/vite.config.js",
+    "ui": "cd .. && npm run assets && vite build --config desktop/vite.config.js && node desktop/copy-shared.js",
     "start": "npm run ui && electron .",
     "dist": "npm run ui && electron-builder --publish never"
   },
@@ -19,6 +19,7 @@
       "preload.cjs",
       "build/**"
     ],
+    "npmRebuild": false,
     "asarUnpack": [
       "**/*.node"
     ],
@@ -55,7 +56,8 @@
     }
   },
   "dependencies": {
-    "@nut-tree-fork/nut-js": "^4.2.6"
+    "@nut-tree-fork/nut-js": "^4.2.6",
+    "uiohook-napi": "^1.5.5"
   },
   "devDependencies": {
     "electron": "^45.8.2",

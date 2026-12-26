@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { RoomError, Rooms } from './rooms.js';
+import { COMPUTER_OF, RoomError, Rooms } from './rooms.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const TYPES = {
@@ -12,8 +12,8 @@ const TYPES = {
   '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm',
 };
 
-export function createServer({ dataFile = null } = {}) {
-  const rooms = new Rooms();
+export function createServer({ dataFile = null, now = Date.now } = {}) {
+  const rooms = new Rooms(now);
   const pairing = new Map(); // code shown as a QR on a computer -> its socket
   if (dataFile && existsSync(dataFile)) {
     try {
@@ -92,29 +92,37 @@ export function createServer({ dataFile = null } = {}) {
     send(ws, { t: 'pair', code: ws.pairCode });
   };
 
-  /** Messages between the guard's phone and the linked computer. Returns true when handled. */
-  const desktopAction = ({ room, role }, action) => {
-    const desktop = room.online.desktop;
-    if (role === 'guard' && action?.type === 'link') {
+  /** Messages between a phone and its linked computer. Returns true when handled. */
+  const computerAction = ({ room, role }, action) => {
+    const mine = COMPUTER_OF[role];
+    const computer = room.online[mine];
+    if (mine && action?.type === 'link') {
       const target = pairing.get(String(action.code ?? '').trim().toUpperCase());
       if (!target) throw new RoomError('no_pair', 'That computer code is not active. Scan the one on its screen now.');
       pairing.delete(target.pairCode);
-      seat(target, room, 'desktop', rooms.linkDesktop(room));
-    } else if (role === 'guard' && action?.type === 'unlink') {
-      rooms.unlinkDesktop(room);
-      if (desktop) {
-        room.online.desktop = null;
-        desktop.seat = null;
-        send(desktop, { t: 'error', code: 'unlinked', message: 'The guard unlinked this computer.' });
+      seat(target, room, mine, rooms.linkComputer(room, mine));
+    } else if (mine && action?.type === 'unlink') {
+      rooms.unlinkComputer(room, mine);
+      if (computer) {
+        room.online[mine] = null;
+        computer.seat = null;
+        send(computer, { t: 'error', code: 'unlinked', message: `The ${role} unlinked this computer.` });
       }
       broadcast(room);
     } else if (role === 'guard' && action?.type === 'scan') {
-      if (desktop && ['valid', 'invalid'].includes(action.status)) send(desktop, { t: 'scan', status: action.status });
-    } else if (role === 'desktop' && action?.type === 'auto') {
-      room.desktopAuto = action.on === true;
+      if (computer && ['valid', 'invalid'].includes(action.status)) send(computer, { t: 'scan', status: action.status });
+    } else if (!mine && action?.type === 'auto') {
+      room.computerAuto[role] = action.on === true;
       broadcast(room);
     } else if (role === 'desktop' && action?.type === 'result') {
       if (room.online.guard) send(room.online.guard, { t: 'desktop-result', text: String(action.text ?? '').slice(0, 160) });
+    } else if (role === 'desktop' && action?.type === 'signal') {
+      const text = rooms.signal(room);
+      if (text) for (const ws of [room.online.guard, room.online.desktop]) if (ws) send(ws, { t: 'desktop-result', text });
+      broadcast(room);
+    } else if (role === 'cab' && action?.type === 'cab') {
+      rooms.syncCab(room, action);
+      broadcast(room);
     } else return false;
     return true;
   };
@@ -140,7 +148,7 @@ export function createServer({ dataFile = null } = {}) {
         if (msg?.t === 'desktop') return offerPairing(ws);
         if (msg?.t === 'act') {
           if (!ws.seat) throw new RoomError('no_seat', 'Join a room first.');
-          if (desktopAction(ws.seat, msg.action)) return;
+          if (computerAction(ws.seat, msg.action)) return;
           rooms.act(ws.seat.room, ws.seat.role, msg.action);
           return broadcast(ws.seat.room);
         }
@@ -161,6 +169,7 @@ export function createServer({ dataFile = null } = {}) {
       }
     }, 20_000),
     setInterval(() => wss.clients.forEach((ws) => (ws.budget = Math.min(40, ws.budget + 5))), 1000),
+    setInterval(() => rooms.tick().forEach(broadcast), 1000),
     setInterval(() => {
       rooms.sweep();
       try {

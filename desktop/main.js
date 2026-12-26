@@ -1,6 +1,7 @@
 import { BrowserWindow, app, desktopCapturer, globalShortcut, ipcMain, net, protocol, screen } from 'electron';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SignalKeys } from './build/signal.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const UI = path.join(HERE, 'build');
@@ -84,6 +85,53 @@ handle('click', async (id, x, y) => {
   return { ok: true };
 });
 
+/**
+ * Listens for the guard's signal key while the game is in front. Key presses only pass
+ * through: the game still gets them, and nothing but "signal" leaves this function.
+ */
+let hook = null;
+handle('listen', async (on) => {
+  if (!on) {
+    hook?.stop();
+    hook = null;
+    return;
+  }
+  if (hook) return;
+  const [{ uIOhook, UiohookKey: K }, { getActiveWindow }] = await Promise.all([import('uiohook-napi'), import('@nut-tree-fork/nut-js')]);
+  if (hook) return;
+  const kind = (e) => {
+    if (e.keycode === K.Z || e.keycode === K.Y) return 'signal';
+    if (e.keycode === K.Slash || e.keycode === K.NumpadDivide || (e.keycode === K['7'] && e.shiftKey)) return 'chat';
+    return [K.Enter, K.NumpadEnter, K.Escape].includes(e.keycode) ? 'end' : null;
+  };
+  const inGame = async () => {
+    try {
+      return /^Roblox\b/i.test(await (await getActiveWindow()).title);
+    } catch {
+      return false;
+    }
+  };
+  const keys = new SignalKeys();
+  uIOhook.removeAllListeners();
+  // One at a time and in order: a quick tap is released before its window check is done.
+  let queue = Promise.resolve();
+  const inOrder = (fn) => (queue = queue.then(fn).catch(console.error));
+  uIOhook.on('keydown', (e) => {
+    const key = kind(e);
+    if (!key) return;
+    inOrder(async () => {
+      if (keys.press(key, { inGame: await inGame(), modified: e.ctrlKey || e.altKey || e.metaKey })) win?.webContents.send('signal');
+    });
+  });
+  uIOhook.on('keyup', (e) => {
+    const key = kind(e);
+    if (key) inOrder(() => keys.release(key));
+  });
+  uIOhook.on('mousedown', () => inOrder(() => keys.click()));
+  uIOhook.start();
+  hook = uIOhook;
+});
+
 app.whenReady().then(() => {
   protocol.handle('app', (request) => {
     const file = path.join(UI, decodeURIComponent(new URL(request.url).pathname));
@@ -109,4 +157,7 @@ app.whenReady().then(() => {
     win?.webContents.send('stop');
   });
 });
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  hook?.stop();
+});

@@ -60,7 +60,11 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
   const fields = {};
   const boxes = [];
   const panel = {};
-  const mark = (key, seg) => boxes.push({ key, ...box(seg) });
+  // A name that is on the timetable (give or take a letter) confirms itself, however unsure the reader was.
+  const mark = (key, seg) => {
+    const exact = (key === 'from' || key === 'to') && names.some((n) => similarity(seg.text.replace(/^(from|to)\b/i, ''), n) > 0.87);
+    boxes.push({ key, ...box(seg), conf: exact ? 100 : seg.conf });
+  };
   const set = (key, value, seg) => {
     if (fields[key] !== undefined || value === undefined) return;
     fields[key] = value;
@@ -151,6 +155,9 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
     else set('date', d.iso, s);
   }
 
+  // The date line is easily missed, but returns always run for 30 days from today.
+  if (!panel.today && panel.returnsUntil) panel.today = addDays(panel.returnsUntil, -30);
+
   // Fourthcard itself ("YOUNG ADULT FOURTHCARD")
   for (const s of segs) {
     const l = letters(s.text);
@@ -206,7 +213,7 @@ function titleCase(text) {
  * `wrong` lists the field keys at fault, in the order found.
  * status: 'valid' | 'invalid' | 'check' (a person must look) | 'reading' (not enough read yet)
  */
-export function validateTicket(fields, { stops = [], next = 0, today, returnsUntil, tariffs = {} }) {
+export function validateTicket(fields, { stops = [], next = 0, skipped = false, today, returnsUntil, tariffs = {} }) {
   const problems = [];
   const wrong = [];
   const problem = (field, text) => {
@@ -241,7 +248,9 @@ export function validateTicket(fields, { stops = [], next = 0, today, returnsUnt
   place('from', 'origin');
   place('to', 'destination');
   if (from > next) problem('from', `Boarding at ${fields.from}, which is still ahead`);
-  if (to >= 0 && to < next) problem('to', `${fields.to} has already been passed`);
+  // The clock moved on by itself, so a late train may still be on its way to that station.
+  if (skipped && to >= 0 && to === next - 1) checks.push(`${fields.to} should be behind you by the clock. Has the train left it?`);
+  else if (to >= 0 && to < next) problem('to', `${fields.to} has already been passed`);
   if (from >= 0 && to >= 0 && from >= to) problem('to', 'Wrong direction for this train');
 
   if (!fields.date) missing.push('travel date');
@@ -292,7 +301,8 @@ export class TicketTracker {
     this.fields = {};
   }
 
-  add(fields) {
+  /** sure: this frame alone is trustworthy, so a changed ticket is taken over at once. */
+  add(fields, sure = false) {
     const useful = Object.keys(fields).length > 0;
     if (!useful) {
       if (++this.empty >= this.emptyFrames) this.reset();
@@ -304,9 +314,9 @@ export class TicketTracker {
     );
     if (differs) {
       this.conflicts.push(fields);
-      if (this.conflicts.length >= 2) {
-        // Two disagreeing frames in a row: this is a different ticket, not a misread.
-        const fresh = this.conflicts;
+      if (sure || this.conflicts.length >= 2) {
+        // A sure reading, or two disagreeing frames in a row: a different ticket, not a misread.
+        const fresh = sure ? [fields] : this.conflicts;
         this.reset();
         this.frames = fresh;
       }

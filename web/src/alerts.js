@@ -1,3 +1,4 @@
+import { alertText } from '../../shared/time.js';
 import { h } from './dom.js';
 
 let audio = null;
@@ -32,7 +33,7 @@ let popup = null;
 let shown = null;
 
 /** Full-screen flashing popup for the driver; stays until it is acknowledged. */
-export function showDriverAlerts(alerts, acknowledge) {
+export function showDriverAlerts(alerts, acknowledge, shift = 0) {
   const waiting = alerts.filter((a) => !a.seen && a.from === 'guard');
   const alert = waiting[0];
   if (!alert) {
@@ -49,7 +50,7 @@ export function showDriverAlerts(alerts, acknowledge) {
   shown = alert.id;
   popup = h(`div.alert.${alert.kind}`, { role: 'alertdialog', 'aria-label': HEADINGS[alert.kind] },
     h('p.alert-kind', {}, HEADINGS[alert.kind]),
-    h('p.alert-text', {}, alert.text),
+    h('p.alert-text', {}, alertText(alert, shift)),
     h('p.more', {}, more),
     h('button', { onclick: () => acknowledge(alert.id) }, 'OK, seen'),
   );

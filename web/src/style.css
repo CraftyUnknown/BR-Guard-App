@@ -82,7 +82,11 @@ input[type=radio] { accent-color: var(--yellow); width: 22px; height: 22px; marg
 .banner { padding: .5rem 1rem; background: #24405b; }
 .banner.bad { background: #7a2b12; }
 .banner.card { border-radius: 8px; }
-.passed-toggle { align-self: flex-start; margin: .3rem 0 0 .3rem; }
+.line-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; padding: .2rem 1rem 0; }
+.auto-next { display: flex; align-items: center; gap: .6rem; min-height: 48px; font-weight: 600; cursor: pointer; }
+.auto-next input:not([type=radio]) { width: 22px; height: 22px; min-height: 0; margin: 0; accent-color: var(--yellow); }
+.clock { font-variant-numeric: tabular-nums; padding: .5rem .6rem; }
+.passed-toggle { padding: .5rem .6rem; }
 .line { flex: 1; overflow-y: auto; padding: .5rem 0 1.5rem; }
 .stop.passed { display: none; }
 .show-passed .stop.passed { display: block; opacity: .55; }
@@ -186,3 +190,6 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
 #toasts { position: fixed; z-index: 60; left: 50%; transform: translateX(-50%); top: calc(1rem + env(safe-area-inset-top)); display: grid; gap: .5rem; width: min(420px, 90vw); pointer-events: none; }
 .toast { background: var(--text); color: #14202c; font-weight: 650; padding: .75rem 1rem; border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .4); }
 .toast.bad { background: #ffd9d0; }
+
+.platform { display: inline-block; padding: .22em .45em .12em; font-size: .55em; font-weight: 700; line-height: 1; vertical-align: .22em; white-space: nowrap; border: 2px solid currentColor; border-radius: 6px; }
+.following { color: var(--yellow); font-weight: 600; }

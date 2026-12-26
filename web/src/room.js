@@ -1,4 +1,4 @@
-import { describeDelay, formatTime } from '../../shared/time.js';
+import { alertText, describeDelay, formatTime, parseTime, ukMinutes, zoneShift } from '../../shared/time.js';
 import { h, openDialog, toast } from './dom.js';
 import { openLinkDialog } from './link.js';
 import { openScanner } from './scanner.js';
@@ -6,21 +6,27 @@ import { openScanner } from './scanner.js';
 let showPassed = false;
 
 export function roomScreen({ room, role, online, act, onEdit, onLeave }) {
-  const { stops, next, delay } = room;
+  const { stops, next } = room;
+  const shift = zoneShift(room.clockOffset);
+  const show = (minutes) => formatTime(minutes + shift);
   const guard = role === 'guard';
   const other = guard ? 'driver' : 'guard';
+  const computer = guard ? room.desktop : room.cab;
   const upcoming = stops[next];
+  const delay = (upcoming ?? stops.at(-1)).delay;
+  // A delay that only starts further down the line
+  const laterStop = stops.slice(next).find((s) => s.delay !== delay);
 
   const row = (s, i) => {
     const passed = i < next;
     return h(`li.stop${i === next ? '.next' : ''}${passed ? '.passed' : ''}`, {},
       h('button', { onclick: () => stationDialog({ room, index: i, guard, act }) },
         h('span.times', {},
-          delay && !passed ? h('span.new', {}, formatTime(s.time + delay)) : null,
-          h(`span${delay && !passed ? '.old' : ''}`, {}, formatTime(s.time)),
+          s.delay && !passed ? h('span.new', {}, show(s.time + s.delay)) : null,
+          h(`span${s.delay && !passed ? '.old' : ''}`, {}, show(s.time)),
         ),
         h('span.dot', { 'aria-hidden': 'true' }),
-        h('span.name', {}, s.name, i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
+        h('span.name', {}, h('span', {}, s.name, s.platform ? ' ' : null, s.platform ? h('span.platform', { 'aria-label': `Platform ${s.platform}` }, `P${s.platform}`) : null), i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
       ),
     );
   };
@@ -31,17 +37,24 @@ export function roomScreen({ room, role, online, act, onEdit, onLeave }) {
     h('header.room-bar', {},
       h('button.code', { onclick: () => share(room.code), 'aria-label': `Room code ${room.code}. Share` }, h('small', {}, 'Room'), room.code),
       h('div.service', {}, h('strong', {}, room.service), h('span', {}, `to ${stops.at(-1).name}`)),
-      h(`p.delay${delay ? '.late' : ''}`, {}, describeDelay(delay)),
-      h('div.bar-actions', {}, guard ? h('button.quiet', { onclick: () => computerDialog(room, act) }, room.desktop.linked ? computerLabel(room.desktop) : 'Link PC') : null, h('button.quiet', { onclick: onEdit }, 'Edit'), h('button.quiet', { onclick: onLeave }, 'Leave')),
+      h(`p.delay${delay || laterStop ? '.late' : ''}`, {}, delay || !laterStop ? describeDelay(delay) : `${describeDelay(laterStop.delay)} from ${laterStop.name}`),
+      h('div.bar-actions', {}, h('button.quiet', { onclick: () => computerDialog(room, act, guard) }, computer.linked ? computerLabel(computer) : 'Link PC'), h('button.quiet', { onclick: onEdit }, 'Edit'), h('button.quiet', { onclick: onLeave }, 'Leave')),
     ),
     !online ? h('p.banner.bad', { role: 'status' }, 'Connection lost. Reconnecting') :
       !room.online[other] ? h('p.banner', { role: 'status' }, guard ? 'The driver is not connected. Alerts will wait for them.' : `Waiting for the guard. Share room code ${room.code}.`) : null,
-    next > 0 ? h('button.quiet.passed-toggle', { onclick: (e) => { showPassed = !showPassed; e.target.closest('.room').querySelector('.line').classList.toggle('show-passed', showPassed); e.target.textContent = passedLabel(next); } }, passedLabel(next)) : null,
+    h('div.line-tools', {},
+      h('label.auto-next', {},
+        h('input', { type: 'checkbox', checked: room.autoNext, onchange: (e) => act({ type: 'autoNext', on: e.target.checked }) || (e.target.checked = room.autoNext) }),
+        'Skip to next station by time'),
+      room.followingCab ? h('span.following', {}, 'Following the driver’s screen') : null,
+      h('button.quiet.clock', { onclick: () => clockDialog(room, act), title: 'Change the game time' }, clockText(room)),
+      next > 0 ? h('button.quiet.passed-toggle', { onclick: (e) => { showPassed = !showPassed; e.target.closest('.room').querySelector('.line').classList.toggle('show-passed', showPassed); e.target.textContent = passedLabel(next); } }, passedLabel(next)) : null,
+    ),
     h(`ol.line${showPassed ? '.show-passed' : ''}`, {}, ...stops.map(row), upcoming ? null : h('li.done', {}, 'All stations called at')),
     guard ? h('footer.guard-bar', {},
-      lastSent ? h('p.last-sent', {}, h('span', {}, lastSent.text), h(`b${lastSent.seen ? '.seen' : ''}`, {}, lastSent.seen ? 'Seen by driver' : 'Not seen yet')) : null,
+      lastSent ? h('p.last-sent', {}, h('span', {}, alertText(lastSent, shift)), h(`b${lastSent.seen ? '.seen' : ''}`, {}, lastSent.seen ? 'Seen by driver' : 'Not seen yet')) : null,
       h('div.guard-actions', {},
-        upcoming ? h('button.primary.depart', { onclick: () => act({ type: 'depart', stop: next }) }, `${formatTime(upcoming.time + delay)} ${upcoming.name} - Depart`) : null,
+        upcoming ? h('button.primary.depart', { onclick: () => act({ type: 'depart', stop: next }) }, `${show(upcoming.time + delay)} ${upcoming.name} - Depart`) : null,
         h('button', { onclick: () => messageDialog(act) }, 'Message driver'),
         h('button', { onclick: () => openScanner(() => currentRoom, act) }, 'Check tickets'),
       ),
@@ -51,13 +64,47 @@ export function roomScreen({ room, role, online, act, onEdit, onLeave }) {
 
 const computerLabel = (d) => (!d.online ? 'PC offline' : d.auto ? 'PC: auto' : 'PC linked');
 
-function computerDialog(room, act) {
-  if (!room.desktop.linked) return openLinkDialog(act);
+function computerDialog(room, act, guard) {
+  const computer = guard ? room.desktop : room.cab;
+  if (!computer.linked) return openLinkDialog(act, guard);
+  const what = guard
+    ? computer.auto ? 'It is clicking tickets for you. Press F8 on the computer to stop.' : 'Automatic clicking is off. You can switch it on in BR Guard Desktop.'
+    : computer.auto ? 'It reads the next station, delay and platform from your game screen.' : 'Reading your game screen is off. You can switch it on in BR Guard Desktop.';
   openDialog((close) => [
-    h('h2', {}, computerLabel(room.desktop)),
-    h('p', {}, !room.desktop.online ? 'It will reconnect when BR Guard Desktop is open.' : room.desktop.auto ? 'It is clicking tickets for you. Press F8 on the computer to stop.' : 'Automatic clicking is off. You can switch it on in BR Guard Desktop.'),
+    h('h2', {}, computerLabel(computer)),
+    h('p', {}, computer.online ? what : 'It will reconnect when BR Guard Desktop is open.'),
     h('div.stack', {}, h('button', { onclick: () => { act({ type: 'unlink' }); close(); } }, 'Unlink computer'), h('button.quiet', { onclick: close }, 'Close')),
   ], 'sheet');
+}
+
+const gameTime = (room) => formatTime(ukMinutes() + room.clockOffset);
+/** This device's time, with the game's next to it when they differ. */
+const clockText = (room) => {
+  const shift = zoneShift(room.clockOffset);
+  const local = formatTime(ukMinutes() + room.clockOffset + shift);
+  return shift ? `${local} (game ${gameTime(room)})` : local;
+};
+setInterval(() => {
+  const el = document.querySelector('.clock');
+  if (el && currentRoom) el.textContent = clockText(currentRoom);
+}, 1000);
+
+/** Stations are skipped by the game's clock, so it has to match. */
+function clockDialog(room, act) {
+  openDialog((close) => {
+    const input = h('input', { value: gameTime(room), inputMode: 'numeric', maxLength: 5, 'aria-label': 'Time in the game' });
+    return h('form', { onsubmit: (e) => {
+      e.preventDefault();
+      const time = parseTime(input.value.replace(/^(\d{1,2})(\d{2})$/, '$1:$2'));
+      if (time === null) toast('Enter the time as 16:52.', 'bad');
+      else if (act({ type: 'clock', time })) close();
+    } },
+      h('h2', {}, 'Game time'),
+      h('p.hint', {}, 'Times are shown in your own time zone, worked out from the game’s clock, which normally runs on UK time. If the clock at the top of the game shows something else, enter that here.'),
+      input,
+      h('div.actions', {}, h('button.primary', {}, 'Save'), h('button.quiet', { type: 'button', onclick: close }, 'Cancel')),
+    );
+  }, 'sheet');
 }
 
 const passedLabel = (n) => (showPassed ? 'Hide passed stations' : `Show ${n} passed station${n > 1 ? 's' : ''}`);
@@ -70,8 +117,8 @@ function stationDialog({ index, room, guard, act }) {
   const stop = room.stops[index];
   const heading = h('p.dialog-time');
   const refresh = () => {
-    const delay = currentRoom?.delay ?? 0;
-    heading.replaceChildren(h(`span${delay ? '.new' : ''}`, {}, formatTime(stop.time + delay)), h('span.dialog-delay', {}, describeDelay(delay)));
+    const delay = (currentRoom ?? room).stops[index]?.delay ?? 0;
+    heading.replaceChildren(h(`span${delay ? '.new' : ''}`, {}, formatTime(stop.time + delay + zoneShift((currentRoom ?? room).clockOffset))), h('span.dialog-delay', {}, describeDelay(delay)));
   };
   refresh();
   window.addEventListener('room-state', refresh);
@@ -80,12 +127,13 @@ function stationDialog({ index, room, guard, act }) {
     const add = (minutes) => act({ type: 'delay', minutes, stop: index });
     return [
       h('h2', {}, stop.name),
+      stop.platform ? h('p', {}, `Platform ${stop.platform}`) : null,
       heading,
-      h('h3', {}, 'Add delay'),
+      h('h3', {}, index < room.stops.length - 1 ? 'Add delay from here on' : 'Add delay'),
       h('div.delay-grid', {}, ...[-5, -1, 1, 5].map((n) => h('button', { type: 'button', onclick: () => add(n) }, `${n > 0 ? '+' : '−'}${Math.abs(n)}`))),
       h('form.custom', { onsubmit: (e) => { e.preventDefault(); add(Math.round(custom.valueAsNumber)); custom.value = ''; } }, custom, h('button', {}, 'Add custom')),
       h('div.stack', {},
-        h('button.quiet', { type: 'button', onclick: () => act({ type: 'delay', minutes: 0, reset: true, stop: index }) }, 'Reset to on time'),
+        h('button.quiet', { type: 'button', onclick: () => act({ type: 'delay', minutes: 0, reset: true, stop: index }) }, 'Reset to on time from here'),
         guard ? h('button.primary', { type: 'button', onclick: () => { act({ type: 'depart', stop: index }); close(); } }, 'Send “Depart” to driver') : null,
         h('button', { type: 'button', onclick: () => { act({ type: 'next', stop: index }); close(); } }, 'Set as next station'),
         h('button.quiet', { type: 'button', onclick: close }, 'Close'),

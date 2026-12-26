@@ -29,6 +29,9 @@ export function bestMatch(text, options, min = 0.75) {
   return best?.option ?? null;
 }
 
+// Logos and lines are read as one or two odd characters; they say nothing about the text.
+const confidence = (w) => (w.text.trim().length > 2 ? (w.conf ?? 100) : 100);
+
 /**
  * Joins OCR words into runs of text on the same line. Label/value columns stay separate
  * because the gap between them is wide.
@@ -56,9 +59,10 @@ export function toSegments(words) {
       target.x1 = Math.max(target.x1, w.x1);
       target.y0 = Math.min(target.y0, w.y0);
       target.y1 = Math.max(target.y1, w.y1);
+      target.conf = Math.min(target.conf, confidence(w));
       target.last = w;
     } else {
-      segments.push({ text: w.text.trim(), x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1, last: w });
+      segments.push({ text: w.text.trim(), x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1, conf: confidence(w), last: w });
     }
   }
   return segments
