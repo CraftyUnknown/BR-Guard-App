@@ -1,7 +1,7 @@
 import { bestMatch, letters, toSegments } from './text.js';
 import { parseTime } from './time.js';
 
-export const SERVICE_TYPES = ['Regional', 'Semifast', 'Commuter', 'Intercity'];
+export const SERVICE_TYPES = ['Regional', 'Semifast', 'Commuter', 'Intercity', 'Shuttle'];
 
 const TIME = /(?<![\d:])(\d{1,2}[:.]\d{2})(?![\d:]|[.]\d)/;
 const NOT_A_STATION = /^(terminate|schedule|cancel|sit)$|train$/i;
