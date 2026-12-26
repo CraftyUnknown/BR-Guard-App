@@ -5,6 +5,7 @@ import { CabTracker, parseCab, timeIn } from '../../shared/cab.js';
 import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
+import { DEPOTS, STATIONS } from '../../shared/network.js';
 import { describeDelay, formatTime, ukToday, zoneShift } from '../../shared/time.js';
 import { h, store, toast } from '../../web/src/dom.js';
 import { Connection, normaliseServer, serverAddress } from '../../web/src/net.js';
@@ -15,7 +16,7 @@ import './desktop.css';
 const app = document.getElementById('app');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Clicking is always off after a start; only the harmless choices are remembered.
-const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', follow: true, signal: true, overlay: false, corner: 'top', screen: '', ...store.get('desktop') };
+const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', follow: true, add: true, signal: true, overlay: false, corner: 'top', screen: '', ...store.get('desktop') };
 Object.assign(config, { accept: false, reject: false, smartcard: false });
 
 let room = null;
@@ -27,7 +28,7 @@ const log = [];
 const panel = { tariffs: {}, seenAt: 0 };
 
 const anyAuto = () => config.accept || config.reject || config.smartcard;
-const remember = () => store.set('desktop', { trigger: config.trigger, follow: config.follow, signal: config.signal, overlay: config.overlay, corner: config.corner, screen: config.screen });
+const remember = () => store.set('desktop', { trigger: config.trigger, follow: config.follow, add: config.add, signal: config.signal, overlay: config.overlay, corner: config.corner, screen: config.screen });
 
 const connection = new Connection({
   joined(seat) {
@@ -163,7 +164,8 @@ function draw() {
   const cabParts = () => [
     h(`section.result.${config.follow && cabNote.ok ? 'valid' : 'reading'}`, { role: 'status' }, h('strong', {}, !config.follow ? 'Off' : cabNote.ok ? 'Following' : 'Looking'), h('p', {}, config.follow ? cabNote.text : 'The room is not updated from this screen')),
     h('section', {}, h('h2', {}, 'Driver’s screen'),
-      option('follow', 'Update the room from this screen', 'Reads the next station, delay and platform from the “Stop at” panel, wherever it is on the screen. Nothing is clicked.'),
+      option('follow', 'Update the room from this screen', 'Reads the station, times, delay and platform from the “Stop at” or “Depart” panel, wherever it is on the screen. Nothing is clicked.'),
+      option('add', 'Add missing stations to the timetable', 'When the panel shows a station that this room’s timetable lacks, it is added with its time and platform.'),
       screenPicker()),
     overlayPart(),
   ];
@@ -290,30 +292,35 @@ let cabNote = LOOKING;
 let searched = 0;
 let searches = 0;
 let cabArea = null;
+let looks = 0;
 let sent = { key: null, at: 0 };
 const cabTracker = new CabTracker();
+const added = new Set();
 
 /** Reads the driver's panel: once found, only that part of the screen is looked at. */
 async function followCab() {
   try {
     const { canvas, width, height } = await capture();
     const frame = frameFrom(canvas);
-    const look = async (rect, target) => parseCab(await frame.ocr(rect, target, 'light'), room.stops);
+    const look = async (rect, target) => parseCab(await frame.ocr(rect, target, 'light'), room.stops, [...STATIONS, ...DEPOTS]);
     let cab = null;
     // The panel grows with the screen; its letters are read best at the size of a 1300 px high one.
     const scale = 1300 / height;
-    if (cabArea) cab = await look(cabArea, (cabArea.x1 - cabArea.x0) * scale);
+    // What is hard to read at one size often works at another, so they take turns.
+    if (cabArea) cab = await look(cabArea, (cabArea.x1 - cabArea.x0) * scale * [1.6, 2, 1.3][looks++ % 3]);
     // It can be anywhere. Reading the whole screen is slow, so that is not done all the time.
     if (!cab && Date.now() - searched > 3000) {
-      // What is hard to read at one size often works at another.
       cab = await look({ x0: 0, y0: 0, x1: width, y1: height }, width * scale * (searches++ % 2 ? 1.3 : 1));
       searched = Date.now();
     }
     const stop = room?.stops.find((s) => s.name === cab?.station);
-    if (stop && cab.spot && cab.arrival === null && !Number.isInteger(stop.arrival)) {
+    if (cab?.spot && (stop || cab.standing) && (cab.standing ? cab.departure === null : cab.arrival === null && !Number.isInteger(stop?.arrival))) {
       const { h: line, ...at } = cab.spot;
       const spot = { x0: at.x0, y0: Math.max(0, at.y0), x1: Math.min(width, at.x1), y1: Math.min(height, at.y1) };
-      if (spot.x1 > spot.x0) cab.arrival = timeIn(await frame.ocr(spot, ((spot.x1 - spot.x0) * 50) / line, 'light'));
+      if (spot.x1 > spot.x0) {
+        cab[cab.standing ? 'departure' : 'arrival'] = timeIn(await frame.ocr(spot, ((spot.x1 - spot.x0) * 50) / line, 'light'));
+        if (cab.missing && cab.standing) cab.missing.time = cab.departure;
+      }
     }
     if (!room || role !== 'cab') return;
     const { x0, y0, x1, y1, h: line } = cab?.box ?? {};
@@ -324,11 +331,15 @@ async function followCab() {
     const before = cabNote.text;
     if (!cab) cabNote = LOOKING;
     else if (!cab.station) cabNote = { ok: false, text: `“${cab.unknown}” is not on this room’s timetable` };
+    const missing = cabTracker.missing(cab);
+    // Each one once: a station taken off by hand stays off.
+    const key = missing && `${room.code}:${missing.name}:${missing.time}`;
+    if (missing && config.add && room.next < room.stops.length && !added.has(key) && connection.act({ type: 'add', ...missing })) added.add(key);
     const reading = cabTracker.add(cab, room.stops);
     if (reading) {
       const platform = reading.platforms[reading.station];
-      cabNote = { ok: true, text: `${reading.station}${platform ? `, platform ${platform}` : ''}. ${describeDelay(reading.delay)}` };
-      const key = JSON.stringify([reading.station, reading.delay, reading.platforms, reading.arrival]);
+      cabNote = { ok: true, text: `${cab.standing ? 'Standing at ' : ''}${reading.station}${platform ? `, platform ${platform}` : ''}. ${cab.standing ? `Departs ${formatTime(reading.departure ?? stop.time)}. ` : ''}${describeDelay(reading.delay)}` };
+      const key = JSON.stringify([reading.station, reading.delay, reading.platforms, reading.arrival, reading.departure]);
       if ((key !== sent.key || Date.now() - sent.at > 20_000) && connection.act({ type: 'cab', ...reading })) sent = { key, at: Date.now() };
     }
     if (before !== cabNote.text) draw();

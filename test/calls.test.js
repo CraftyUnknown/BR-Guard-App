@@ -67,3 +67,29 @@ test('only stops count in the shift', () => {
   followRoom(shift, before, { ...before, next: 4 });
   assert.equal(Object.keys(shift.stops).length, 2);
 });
+
+test('the driver’s screen adds a missing station where its time belongs', () => {
+  const { rooms, room } = open('22:13');
+  const add = (name, time, more) => rooms.addFromCab(room, { name, time, platform: '1', ...more });
+  room.stops[0].delay = 2;
+  rooms.act(room, 'guard', { type: 'next', stop: 2 });
+  assert.equal(add('Beckford', 1330, { arrival: 1329 }), true);
+  assert.deepEqual([room.stops[0].name, room.stops[0].arrival, room.next, room.held], ['Beckford', 1329, 3, 3]);
+  assert.equal(add('Rowton', 1342, { pass: true }), true);
+  assert.deepEqual(room.stops.map((s) => s.name), ['Beckford', 'Fortis Green', 'Henley Park', 'Leaton', 'Bawtry Road', 'Rowton', 'Belmond Green']);
+  assert.equal(room.stops[room.next].name, 'Leaton');
+  assert.equal(add('Rowton', 1342), false, 'already there');
+  assert.equal(add('Hawley', 600), false, 'hours away');
+  assert.equal(add('Hawley', 1350, { pass: true }), false, 'a train does not end at a station it passes');
+  assert.throws(() => add('Hawley', null), /could not be read/);
+  rooms.syncCab(room, { station: 'Leaton', delay: 0, platforms: {}, departure: 1339 });
+  assert.deepEqual([room.stops[3].time, room.next], [1339, 3]);
+});
+
+test('an added station does not count others twice', () => {
+  const shift = newShift();
+  const state = (list, next) => ({ code: 'A', version: 1, next, stops: list.map((s) => ({ ...s, delay: 0 })) });
+  followRoom(shift, state(stops, 0), state(stops, 2));
+  followRoom(shift, state(stops, 2), state([{ name: 'Beckford', time: 1330 }, ...stops], 3));
+  assert.deepEqual(Object.keys(shift.stops), ['A:1:Fortis Green', 'A:1:Beckford']);
+});
