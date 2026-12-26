@@ -1,5 +1,7 @@
 # BR Guard
 
+Default Server URL: https://br-guard.onrender.com/
+
 A companion for **British Railway** on Roblox. One person is the **guard**, one is the **train driver**, and both see the same live timetable. Not affiliated with Roblox or British Railway.
 
 | | What you can do |
