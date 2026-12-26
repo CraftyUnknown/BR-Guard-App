@@ -217,3 +217,9 @@ test('a ping needs no room and tells the version', async () => {
   c.send({ t: 'ping' });
   assert.equal((await c.until((m) => m.t === 'pong')).protocol, PROTOCOL);
 });
+
+test('a room can run a shuttle service', async () => {
+  const c = await client();
+  c.send({ t: 'create', role: 'guard', timetable: { ...timetable, service: 'Shuttle' } });
+  assert.equal((await c.until((m) => m.t === 'state')).room.service, 'Shuttle');
+});

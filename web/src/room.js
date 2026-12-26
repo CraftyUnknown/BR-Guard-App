@@ -1,9 +1,10 @@
-import { alertText, describeDelay, formatTime, parseTime, ukMinutes, zoneShift } from '../../shared/time.js';
+import { alertText, describeDelay, formatTime, parseTime, ukMinutes, untilStop, zoneShift } from '../../shared/time.js';
 import { h, openDialog, toast } from './dom.js';
 import { openLinkDialog } from './link.js';
 import { openScanner } from './scanner.js';
 
 let showPassed = false;
+let currentRoom = null;
 
 export function roomScreen({ room, role, online, act, onEdit, onLeave }) {
   const { stops, next } = room;
@@ -19,11 +20,12 @@ export function roomScreen({ room, role, online, act, onEdit, onLeave }) {
 
   const row = (s, i) => {
     const passed = i < next;
+    const until = i === next ? h('small.until', {}, untilStop(s, gameMinutes(room))) : null;
     return h(`li.stop${i === next ? '.next' : ''}${passed ? '.passed' : ''}`, {},
       h('button', { onclick: () => stationDialog({ room, index: i, guard, act }) },
         h('span.times', {},
-          s.delay && !passed ? h('span.new', {}, show(s.time + s.delay)) : null,
-          h(`span${s.delay && !passed ? '.old' : ''}`, {}, show(s.time)),
+          s.delay ? h('span.new', {}, until, show(s.time + s.delay)) : null,
+          h(`span${s.delay ? '.old' : ''}`, {}, s.delay ? null : until, show(s.time)),
         ),
         h('span.dot', { 'aria-hidden': 'true' }),
         h('span.name', {}, h('span', {}, s.name, s.platform ? ' ' : null, s.platform ? h('span.platform', { 'aria-label': `Platform ${s.platform}` }, `P${s.platform}`) : null), i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
@@ -37,6 +39,7 @@ export function roomScreen({ room, role, online, act, onEdit, onLeave }) {
     h('header.room-bar', {},
       h('button.code', { onclick: () => share(room.code), 'aria-label': `Room code ${room.code}. Share` }, h('small', {}, 'Room'), room.code),
       h('div.service', {}, h('strong', {}, room.service), h('span', {}, `to ${stops.at(-1).name}`)),
+      h('button.quiet.clock', { onclick: () => clockDialog(room, act), title: 'Change the game time' }, ...clockParts(room)),
       h(`p.delay${delay || laterStop ? '.late' : ''}`, {}, delay || !laterStop ? describeDelay(delay) : `${describeDelay(laterStop.delay)} from ${laterStop.name}`),
       h('div.bar-actions', {}, h('button.quiet', { onclick: () => computerDialog(room, act, guard) }, computer.linked ? computerLabel(computer) : 'Link PC'), h('button.quiet', { onclick: onEdit }, 'Edit'), h('button.quiet', { onclick: onLeave }, 'Leave')),
     ),
@@ -47,7 +50,6 @@ export function roomScreen({ room, role, online, act, onEdit, onLeave }) {
         h('input', { type: 'checkbox', checked: room.autoNext, onchange: (e) => act({ type: 'autoNext', on: e.target.checked }) || (e.target.checked = room.autoNext) }),
         'Skip to next station by time'),
       room.followingCab ? h('span.following', {}, 'Following the driver’s screen') : null,
-      h('button.quiet.clock', { onclick: () => clockDialog(room, act), title: 'Change the game time' }, clockText(room)),
       next > 0 ? h('button.quiet.passed-toggle', { onclick: (e) => { showPassed = !showPassed; e.target.closest('.room').querySelector('.line').classList.toggle('show-passed', showPassed); e.target.textContent = passedLabel(next); } }, passedLabel(next)) : null,
     ),
     h(`ol.line${showPassed ? '.show-passed' : ''}`, {}, ...stops.map(row), upcoming ? null : h('li.done', {}, 'All stations called at')),
@@ -77,17 +79,25 @@ function computerDialog(room, act, guard) {
   ], 'sheet');
 }
 
-const gameTime = (room) => formatTime(ukMinutes() + room.clockOffset);
-/** This device's time, with the game's next to it when they differ. */
-const clockText = (room) => {
+const gameMinutes = (room) => ukMinutes() + room.clockOffset;
+const gameTime = (room) => formatTime(gameMinutes(room));
+/** This device's time with seconds, and the game's below it when they differ. */
+const clockParts = (room) => {
   const shift = zoneShift(room.clockOffset);
-  const local = formatTime(ukMinutes() + room.clockOffset + shift);
-  return shift ? `${local} (game ${gameTime(room)})` : local;
+  const seconds = String(new Date().getSeconds()).padStart(2, '0');
+  return [h('strong', {}, `${formatTime(gameMinutes(room) + shift)}:${seconds}`), ...(shift ? [h('small', {}, `Game ${gameTime(room)}`)] : [])];
 };
-setInterval(() => {
-  const el = document.querySelector('.clock');
-  if (el && currentRoom) el.textContent = clockText(currentRoom);
-}, 1000);
+(function tick() {
+  const clock = document.querySelector('.clock');
+  if (clock && currentRoom) {
+    clock.replaceChildren(...clockParts(currentRoom));
+    const until = document.querySelector('.until');
+    const stop = currentRoom.stops[currentRoom.next];
+    if (until && stop) until.textContent = untilStop(stop, gameMinutes(currentRoom));
+  }
+  // Just after each full second, so that none is skipped
+  setTimeout(tick, 1005 - (Date.now() % 1000));
+})();
 
 /** Stations are skipped by the game's clock, so it has to match. */
 function clockDialog(room, act) {
@@ -110,7 +120,6 @@ function clockDialog(room, act) {
 const passedLabel = (n) => (showPassed ? 'Hide passed stations' : `Show ${n} passed station${n > 1 ? 's' : ''}`);
 
 // The scanner stays open while the room changes, so it reads the latest state from here.
-let currentRoom = null;
 export const setCurrentRoom = (room) => (currentRoom = room);
 
 function stationDialog({ index, room, guard, act }) {
