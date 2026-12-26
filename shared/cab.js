@@ -5,7 +5,7 @@ const wrap = (m) => ((((m + 720) % 1440) + 1440) % 1440) - 720;
 const time = (text) => parseTime(/(?<!\d)\d{1,2}:\d{2}(?!\d)/.exec(text)?.[0]);
 
 /**
- * Reads the panel at the bottom right of the driver's screen:
+ * Reads the panel that tells the driver what comes next. It can be anywhere on the screen:
  *   Stop at / Kenwood Palace  18:01½ / Platform 2  Expt. 18:02
  *   Then depart / Kenwood Palace - P2  18:02
  *   At Platform  18:02:14
@@ -39,15 +39,19 @@ export function parseCab(words, stops) {
       null;
     blocks.push({ kind, label, raw: own[1].trim(), name: bestMatch(own[1], names, 0.75), platform });
   }
-  const clockSeg = segs.find((s) => /\d{1,2}:\d{2}:\d\s?\d/.test(s.text));
-  const expected = segs.map((s) => /Exp[a-z]*[.,:]?\s*(\d{1,2}:\d{2})/i.exec(s.text)?.[1]).find(Boolean);
   const main = blocks.find((b) => b.kind === 'stop') ?? blocks[0];
-  // "Depart" alone could be anything; the panel has its running clock or a second part too.
-  if (!main || !(clockSeg || expected || blocks.length > 1)) return null;
+  if (!main) return null;
+  // The game shows its clock in the top bar as well, so only what is below the heading counts.
+  const { label } = main;
+  const below = segs.filter((s) => s.cy > label.cy && s.cy - label.cy < label.h * 14 && s.x0 > label.x0 - label.h * 2 && s.x0 - label.x0 < label.h * 40);
+  const clockSeg = below.find((s) => /\d{1,2}:\d{2}:\d\s?\d/.test(s.text));
+  const expected = below.map((s) => /Exp[a-z]*[.,:]?\s*(\d{1,2}:\d{2})/i.exec(s.text)?.[1]).find(Boolean);
+  // "Depart" alone could be anything; the panel has its running clock, a platform or a second part too.
+  if (!(clockSeg || expected || blocks.length > 1 || main.platform || (main.kind === 'stop' && main.name))) return null;
 
   const platforms = {};
   for (const b of blocks) if (b.name && b.platform) platforms[b.name] = b.platform;
-  const near = segs.filter((s) => s.y0 >= main.label.y0 - 2 && s.y1 <= (clockSeg?.y1 ?? main.label.y1 + main.label.h * 11) + 2 && s.x0 >= main.label.x0 - main.label.h * 2 && (!clockSeg || s.x1 <= clockSeg.x1 + main.label.h * 2));
+  const near = segs.filter((s) => s.y0 >= main.label.y0 - 2 && s.y1 <= (clockSeg?.y1 ?? main.label.y1 + main.label.h * 11) + 2 && s.x0 >= main.label.x0 - main.label.h * 2 && s.x1 <= (clockSeg ? clockSeg.x1 + label.h * 2 : label.x0 + label.h * 28));
   return {
     station: main.name,
     unknown: main.name ? null : main.raw,
@@ -56,7 +60,9 @@ export function parseCab(words, stops) {
     clock: clockSeg ? time(/\d{1,2}:\d{2}/.exec(clockSeg.text)[0]) : null,
     box: {
       x0: Math.min(...near.map((s) => s.x0)), y0: Math.min(...near.map((s) => s.y0)),
-      x1: Math.max(...near.map((s) => s.x1)), y1: Math.max(...near.map((s) => s.y1)), h: main.label.h,
+      // Without the clock in its corner, the panel's usual size says how far it goes.
+      x1: Math.max(...near.map((s) => s.x1), clockSeg ? 0 : label.x0 + label.h * 24),
+      y1: Math.max(...near.map((s) => s.y1), clockSeg ? 0 : label.y0 + label.h * 10), h: main.label.h,
     },
   };
 }
@@ -77,10 +83,15 @@ export class CabTracker {
   constructor() {
     this.count = 0;
     this.key = null;
+    this.clock = null;
   }
 
   /** Returns { station, delay, platforms, clock } or null while still unsure. */
   add(cab, stops) {
+    // The clock moves the times of the whole room, so one misread digit must not get through.
+    const previous = this.clock;
+    this.clock = cab?.clock ?? null;
+    const steady = previous !== null && this.clock !== null && [0, 1].includes(wrap(this.clock - previous));
     const stop = stops.find((s) => s.name === cab?.station);
     if (!stop) {
       this.count = 0;
@@ -93,6 +104,6 @@ export class CabTracker {
     this.key = key;
     // The red "Expt." is easier to miss than to misread, so its absence needs more proof.
     if (this.count < (cab.expected === null ? 3 : 2)) return null;
-    return { station: cab.station, delay, platforms: cab.platforms, clock: cab.clock };
+    return { station: cab.station, delay, platforms: cab.platforms, clock: steady ? cab.clock : null };
   }
 }

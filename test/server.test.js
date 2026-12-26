@@ -374,3 +374,11 @@ test('only the guard sells and checks tickets; anyone may look one up', async ()
   const seen = await (await fetch(`${url.replace('ws:', 'http:').replace('/ws', '')}/ticket?code=${code}`)).json();
   assert.deepEqual([seen.ticket.id, seen.uses.length], [ticket.id, 1]);
 });
+
+test('platforms from the picture are kept, anything else in their place is not', async () => {
+  const { guard } = await pair();
+  const stops = timetable.stops.map((s, i) => ({ ...s, platform: ['6', '<b>', undefined][i] ?? null }));
+  guard.act({ type: 'timetable', ...timetable, stops });
+  const { room } = await guard.until((m) => m.t === 'state' && m.room.stops[0].platform === '6');
+  assert.equal(room.stops[1].platform, null);
+});

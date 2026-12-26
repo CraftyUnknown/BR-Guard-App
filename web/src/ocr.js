@@ -1,7 +1,7 @@
 import { registerPlugin } from '@capacitor/core';
 import { locateCards } from '../../shared/locate.js';
 import { channelPass, findAcceptButton, isStruckOut, lightText, mergePasses, textColour, wordsFrom } from '../../shared/ocr-image.js';
-import { mergeStops, parseTimetable } from '../../shared/timetable.js';
+import { fillGaps, mergeStops, parseTimetable } from '../../shared/timetable.js';
 import { isApp } from './net.js';
 
 // In the Android app, ML Kit does the reading; in a browser, Tesseract does.
@@ -83,11 +83,11 @@ export async function canvasFromFile(file, max = 2900) {
   return canvas;
 }
 
-/** Reads a photo or screenshot of the Schedule panel. */
+/** Reads a photo or screenshot of the Schedule panel or of the driver's timetable. */
 export async function readTimetable(file, known) {
   const frame = frameFrom(await canvasFromFile(file));
-  const look = async (rect, target) => {
-    const passes = await Promise.all(frame.passes.map((p) => frame.ocr(rect, target, p)));
+  const look = async (rect, target, passList = frame.passes) => {
+    const passes = await Promise.all(passList.map((p) => frame.ocr(rect, target, p)));
     return parseTimetable(mergePasses(passes), known);
   };
   let rows = await look({ x0: 0, y0: 0, x1: frame.width, y1: frame.height }, 2200);
@@ -100,11 +100,14 @@ export async function readTimetable(file, known) {
       x1: Math.min(frame.width, Math.ceil(Math.max(...rows.map((r) => r.box.x1)) + h * 16)),
       y1: Math.min(frame.height, Math.ceil(rows.at(-1).box.y1 + h * 5)),
     };
-    if (rect.x1 - rect.x0 < frame.width * 0.7) {
-      const closer = await look(rect, Math.min(1800, (rect.x1 - rect.x0) * 2));
-      const score = (list) => list.length + list.filter((r) => r.time !== null).length;
-      rows = score(closer) > score(rows) ? closer : mergeStops(rows, closer.filter((c) => rows.some((r) => r.time === null && r.name === c.name)));
+    if (rect.x1 - rect.x0 < frame.width * 0.7 || 'left' in rows[0]) {
+      // The driver's timetable is see-through, so what is behind it has to be filtered out.
+      const seeThrough = !isApp && 'left' in rows[0];
+      const closer = await look(rect, Math.min(1800, (rect.x1 - rect.x0) * 2), seeThrough ? [...frame.passes, 'light'] : frame.passes);
+      const score = (list) => list.length + list.filter((r) => r.time !== null).length + list.filter((r) => r.platform).length;
+      if (seeThrough) rows = score(closer) >= score(rows) ? fillGaps(closer, rows) : fillGaps(rows, closer);
+      else rows = score(closer) > score(rows) ? closer : mergeStops(rows, closer.filter((c) => rows.some((r) => r.time === null && r.name === c.name)));
     }
   }
-  return rows.map(({ name, time, box }) => ({ name, time, called: frame.struck(box) }));
+  return rows.map(({ name, time, platform = null, left, box }) => ({ name, time, platform, called: left ?? frame.struck(box) }));
 }
