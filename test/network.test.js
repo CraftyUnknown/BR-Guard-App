@@ -63,6 +63,8 @@ test('one ticket counts once, however often it is judged', () => {
   addTicket(shift, { status: 'invalid', wrong: ['date'], reasons: ['Wrong date'], from, to: 'Cuffley', type: 'Single' }, { now: 2000, same: true });
   addTicket(shift, { status: 'invalid', wrong: ['date'], from, to: 'Cuffley', type: 'Single' }, { now: 6000, source: 'computer' });
   assert.equal(shift.tickets.length, 1);
+  const photos = addTicket(newShift(0), { status: 'invalid', from }, { now: 1000, fresh: true });
+  assert.equal(addTicket(photos, { status: 'check', from }, { now: 2000, fresh: true }).tickets.length, 2, 'each photo is a ticket of its own');
   addTicket(shift, { status: 'valid', from, to: 'Cuffley', type: 'Single' }, { now: 30_000 });
   addTicket(shift, { status: 'valid', from, to: 'Norrington', type: 'Single' }, { now: 31_000 });
   const s = summary(shift);

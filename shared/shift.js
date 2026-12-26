@@ -7,12 +7,12 @@ const alike = (a, b) => FIELDS.every((k) => !a[k] || !b[k] || a[k] === b[k]);
 
 /**
  * Adds a checked ticket. The same ticket is often judged more than once: again as more of it is
- * read (same), and by phone and computer (another source). Those update the entry instead.
+ * read (same), and by phone and computer (another source). Those update the entry instead. fresh: certainly another ticket.
  */
-export function addTicket(shift, ticket, { source = 'phone', same = false, now = Date.now() } = {}) {
+export function addTicket(shift, ticket, { source = 'phone', same = false, fresh = false, now = Date.now() } = {}) {
   const last = shift.tickets[0];
   const recent = last ? now - last.seen : Infinity;
-  if (last && alike(last, ticket) && recent < 60_000 && (last.source !== source || same || recent < 8000)) {
+  if (last && !fresh && alike(last, ticket) && recent < 60_000 && (last.source !== source || same || recent < 8000)) {
     for (const k of FIELDS) last[k] = ticket[k] ?? last[k];
     Object.assign(last, { status: ticket.status, reasons: ticket.reasons ?? [], wrong: ticket.wrong ?? [], seen: now });
     return shift;
