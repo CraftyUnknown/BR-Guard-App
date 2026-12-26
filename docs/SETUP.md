@@ -14,7 +14,7 @@ The website offers the Android and Windows apps from the latest GitHub release. 
 
 ## Build the apps
 
-Every push builds them: **Actions → Build apps → latest run → Artifacts**. Pushing a tag such as `v1.0.0` also creates a release, including the Mac version.
+Every push builds them: **Actions → Build apps → latest run → Artifacts**. For a release, open **Releases → Draft a new release** on GitHub, enter a new tag such as `v1.0.0` on `main` and publish it. The apps, including the Mac version, are attached once they are built. Pushing such a tag does the same.
 
 Under **Settings → Secrets and variables → Actions → Variables**, add `SERVER_URL` (for example `https://br-guard.onrender.com`) to build the address into the apps. Without it, each app asks for the address on first start.
 
