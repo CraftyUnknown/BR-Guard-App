@@ -5,11 +5,15 @@ export const isApp = Capacitor.isNativePlatform();
 /** The Android and desktop apps carry their own pages, so they must be told where the server is. */
 export const needsAddress = isApp || 'desktop' in window;
 
-export const serverAddress = () => (needsAddress ? store.get('server') || import.meta.env.VITE_SERVER_URL || '' : location.origin);
+export const defaultServer = needsAddress ? import.meta.env.VITE_SERVER_URL || '' : location.origin;
+
+/** The address saved on this device, or the default. */
+export const serverAddress = () => store.get('server') || defaultServer;
 
 export function normaliseServer(text) {
   const t = text.trim().replace(/\/+$/, '');
   if (!t) return '';
+  if (/\s/.test(t)) throw new TypeError('An address has no spaces');
   const url = new URL(/^https?:\/\//i.test(t) ? t : `${/^(localhost|\d+\.\d+\.\d+\.\d+)(:|$)/.test(t) ? 'http' : 'https'}://${t}`);
   return url.origin;
 }

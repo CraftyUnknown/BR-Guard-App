@@ -4,6 +4,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { Downloads } from './downloads.js';
+import { PROTOCOL } from '../shared/protocol.js';
 import { COMPUTER_OF, RoomError, Rooms } from './rooms.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
@@ -12,7 +14,7 @@ const TYPES = {
   '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm',
 };
 
-export function createServer({ dataFile = null, now = Date.now } = {}) {
+export function createServer({ dataFile = null, now = Date.now, downloads = new Downloads({ token: process.env.GITHUB_TOKEN }) } = {}) {
   const rooms = new Rooms(now);
   const pairing = new Map(); // code shown as a QR on a computer -> its socket
   if (dataFile && existsSync(dataFile)) {
@@ -43,6 +45,17 @@ export function createServer({ dataFile = null, now = Date.now } = {}) {
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405).end();
+      return;
+    }
+    const app = /^\/download\/(\w+)$/.exec(pathname)?.[1];
+    if (app || pathname === '/downloads.json') {
+      const answer = app
+        ? downloads.link(app).then((url) => (url ? res.writeHead(302, { location: url, 'cache-control': 'no-store' }).end() : res.writeHead(404, { 'content-type': 'text/plain' }).end('This app has not been released yet.')))
+        : downloads.list().then((list) => res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-cache' }).end(JSON.stringify(list)));
+      answer.catch((err) => {
+        console.error('Download failed:', err.message);
+        res.writeHead(502, { 'content-type': 'text/plain' }).end('The download cannot be reached right now. Try again later.');
+      });
       return;
     }
     const file = path.join(ROOT, pathname === '/' ? 'index.html' : pathname);
@@ -140,7 +153,7 @@ export function createServer({ dataFile = null, now = Date.now } = {}) {
       if (--ws.budget < 0) return send(ws, { t: 'error', code: 'slow_down', message: 'Too fast. Wait a moment.' });
       try {
         const msg = JSON.parse(raw);
-        if (msg?.t === 'ping') return send(ws, { t: 'pong' });
+        if (msg?.t === 'ping') return send(ws, { t: 'pong', protocol: PROTOCOL });
         if (msg?.t === 'create' || msg?.t === 'join') {
           const { room, token } = msg.t === 'create' ? rooms.create(msg.role, msg.timetable) : rooms.join(msg.code, msg.role, msg.token);
           return seat(ws, room, msg.role, token);

@@ -3,8 +3,10 @@ import './style.css';
 import { alertText, zoneShift } from '../../shared/time.js';
 import { showDriverAlerts, unlockSound } from './alerts.js';
 import { h, store, toast } from './dom.js';
-import { Connection, isApp, normaliseServer, serverAddress } from './net.js';
+import { downloadSection } from './downloads.js';
+import { Connection, isApp, serverAddress } from './net.js';
 import { roomScreen, setCurrentRoom } from './room.js';
+import { serverButton } from './server.js';
 import { setupScreen } from './setup.js';
 
 const app = document.getElementById('app');
@@ -130,7 +132,6 @@ function home() {
   wakeLock?.release?.().catch(() => {});
   wakeLock = null;
   const seat = store.get('seat');
-  const needsServer = isApp && !serverAddress();
   const code = h('input.code-input', {
     value: new URLSearchParams(location.search).get('room')?.toUpperCase().slice(0, 5) ?? '',
     placeholder: 'Room code', maxLength: 5, autocapitalize: 'characters', autocomplete: 'off', spellcheck: false, 'aria-label': 'Room code', required: true,
@@ -140,7 +141,7 @@ function home() {
 
   show(h('div.home', {},
     h('header', {}, h('h1', {}, 'BR Guard'), h('p', {}, 'Guard and driver, on the same timetable. A companion for British Railway on Roblox.')),
-    isApp ? serverForm(needsServer) : null,
+    serverButton(),
     linkOnJoin ? h('p.banner.card', { role: 'status' }, 'Join or create your room to link your computer.') : null,
     h('fieldset.roles', {}, h('legend', {}, 'You are the'),
       pick('guard', 'Guard', 'Send departures, set delays and check tickets'),
@@ -149,23 +150,8 @@ function home() {
       h('form.join', { onsubmit: (e) => { e.preventDefault(); const c = code.value.trim().toUpperCase(); const known = seat?.code === c && seat.role === role ? seat.token : undefined; join(c, role, known); } }, code, h('button', {}, 'Join room')),
       h('button.primary.wide', { onclick: create }, 'Create a room'),
       seat ? h('button.quiet', { onclick: () => join(seat.code, seat.role, seat.token) }, `Return to room ${seat.code} as ${seat.role}`) : null),
+    isApp ? null : downloadSection(),
   ));
-}
-
-function serverForm(open) {
-  const input = h('input', { value: serverAddress(), placeholder: 'https://your-server.example', inputMode: 'url', autocapitalize: 'off', spellcheck: false, 'aria-label': 'Server address' });
-  return h('details.server', { open }, h('summary', {}, open ? 'Set the server address' : 'Server address'),
-    h('form', { onsubmit: (e) => {
-      e.preventDefault();
-      try {
-        store.set('server', normaliseServer(input.value) || null);
-        toast('Server address saved');
-        home();
-      } catch {
-        toast('That is not a valid address.', 'bad');
-      }
-    } }, input, h('button', {}, 'Save')),
-    h('p.hint', {}, 'The address of the BR Guard website you and your partner use.'));
 }
 
 async function keepAwake() {
@@ -177,3 +163,5 @@ async function keepAwake() {
 }
 document.addEventListener('visibilitychange', keepAwake);
 home();
+// A fresh app without an address can do nothing else first.
+if (!serverAddress()) document.querySelector('.server-button').click();
