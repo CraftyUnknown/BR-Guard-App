@@ -3,13 +3,18 @@ import { clearPictures, openHistory, savePictures } from './history.js';
 import { openSold } from './sell.js';
 import { h, openDialog, store, toast } from './dom.js';
 
-const WRONG = { ticket: 'Not genuine', type: 'Ticket type', from: 'Start station', to: 'Destination', date: 'Date', until: 'Return date', card: 'Fourthcard', cardUntil: 'Fourthcard expiry', class: 'Class', discount: 'Discount', smartcard: 'Smartcard' };
+const WRONG = { ticket: 'Not genuine', qr: 'Ticket sold in the app', type: 'Ticket type', from: 'Start station', to: 'Destination', date: 'Date', until: 'Return date', card: 'Fourthcard', cardUntil: 'Fourthcard expiry', class: 'Class', discount: 'Discount', smartcard: 'Smartcard' };
 
 let shift = store.get('shift') ?? newShift();
 const save = () => store.set('shift', shift);
 
-/** shots: camera pictures of the ticket and its fourthcard. */
-export function recordTicket(ticket, { shots = [], ...options } = {}) {
+/** shots: camera pictures of the ticket and its fourthcard. only: it is recorded already, and these are better ones. */
+export function recordTicket(ticket, { shots = [], only = false, ...options } = {}) {
+  if (only) {
+    const last = shift.tickets[0];
+    if (last && ['type', 'from', 'to'].every((k) => (last[k] ?? null) === (ticket[k] ?? null))) savePictures(last.at, shots, ticket.wrong);
+    return;
+  }
   addTicket(shift, ticket, options);
   save();
   if (shots.length) savePictures(shift.tickets[0].at, shots, ticket.wrong);

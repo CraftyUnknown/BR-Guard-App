@@ -5,6 +5,23 @@ const CARD = ['card', 'cardUntil'];
 const differ = (keys, a, b) => keys.some((k) => a[k] && b[k] && a[k] !== b[k]);
 
 /**
+ * Which of two pictures of a ticket to keep: the one with more of its details on it, so that all can be marked.
+ * old, shot: { fields, boxes }; known: the ticket as read from all pictures so far.
+ */
+export function betterShot(old, shot, known) {
+  const keys = [...TICKET, ...CARD];
+  if (!old || differ(keys, old.fields, known)) return shot; // the other one is of another ticket
+  if (differ(keys, shot.fields, known)) return old; // misread, or blurred
+  return shot.boxes.length > old.boxes.length ? shot : old;
+}
+
+/** The pictures to keep for a checked ticket: one that shows it, and another if that shows more of the fourthcard. */
+export function shotsFor({ ticket, card }, fields) {
+  const shown = new Set(ticket?.boxes.map((b) => b.key));
+  return [ticket, fields.card && card?.boxes.some((b) => CARD.includes(b.key) && !shown.has(b.key)) ? card : null].filter(Boolean);
+}
+
+/**
  * Checks tickets in the guard's order: first the ticket, then the fourthcard if the ticket lists
  * one, then whether the passenger sits in first class if the ticket is for it. The ticket is
  * remembered while the camera moves on to the card. judge(fields) is validateTicket.

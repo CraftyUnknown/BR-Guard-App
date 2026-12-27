@@ -4,7 +4,7 @@ import { mergePasses } from '../shared/ocr-image.js';
 import { chooseClick, cleanCard, withPhone } from '../shared/auto.js';
 import { noteTariffs, tariffsAt, tariffsNow } from '../shared/tariffs.js';
 import { findDate, parseTicket, TicketTracker, validateTicket } from '../shared/ticket.js';
-import { TicketScan } from '../shared/ticketscan.js';
+import { betterShot, shotsFor, TicketScan } from '../shared/ticketscan.js';
 
 const stops = ['A Town', 'B Town', 'C Town', 'D Town'].map((name) => ({ name }));
 const judge = (fields) => validateTicket(fields, { stops, next: 2, today: '2026-12-26' });
@@ -322,4 +322,22 @@ test('in the first class area only first class tickets are good, and nothing is 
   assert.equal(scan.again().result.status, 'valid');
   firstArea = false;
   assert.equal(scan.again().result.status, 'valid', 'stays answered');
+});
+
+test('the history keeps the picture that shows most of the ticket', () => {
+  const shot = (fields, ...keys) => ({ fields, boxes: keys.map((key) => ({ key })) });
+  const known = { from: 'Leaton', to: 'Rowton', type: 'Off-Peak Return', date: '2026-12-26' };
+  const all = shot(known, 'from', 'to', 'type', 'date');
+  const part = shot({ from: 'Leaton', to: 'Rowton' }, 'from', 'to');
+  assert.equal(betterShot(null, part, known), part);
+  assert.equal(betterShot(part, all, known), all);
+  assert.equal(betterShot(all, part, known), all);
+  assert.equal(betterShot(part, shot({ ...known, to: 'Hawley' }, 'from', 'to', 'type', 'date'), known), part, 'misread');
+  assert.equal(betterShot(all, part, { from: 'Leaton', to: 'Hawley' }), part, 'another ticket');
+  const card = shot({ card: 'Network', cardUntil: '2027-01-01' }, 'card', 'cardUntil');
+  assert.deepEqual(shotsFor({ ticket: all, card }, { ...known, card: 'Network' }), [all, card]);
+  assert.deepEqual(shotsFor({ ticket: all, card }, known), [all], 'left over from the last passenger');
+  const both = shot({ ...known, ...card.fields }, 'from', 'card', 'cardUntil');
+  assert.deepEqual(shotsFor({ ticket: both, card }, both.fields), [both]);
+  assert.deepEqual(shotsFor({ ticket: null, card: null }, {}), []);
 });
