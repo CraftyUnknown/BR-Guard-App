@@ -31,7 +31,7 @@ export function locateCards(rgba, width, height) {
     if (mask[start] !== 1) continue;
     const queue = [start];
     mask[start] = 2;
-    let [x0, x1, y0, y1, n, light, blue] = [w, 0, h, 0, 0, 0, 0];
+    let [x0, x1, y0, y1, n, light, blue, vivid] = [w, 0, h, 0, 0, 0, 0, 0];
     while (queue.length) {
       const p = queue.pop();
       const x = p % w;
@@ -44,6 +44,7 @@ export function locateCards(rgba, width, height) {
       const i = at(x, y);
       light += (0.3 * rgba[i] + 0.59 * rgba[i + 1] + 0.11 * rgba[i + 2]) / Math.max(rgba[i], rgba[i + 1], rgba[i + 2]);
       if (rgba[i + 2] - rgba[i] > 90) blue++;
+      if (Math.min(rgba[i], rgba[i + 1], rgba[i + 2]) < Math.max(rgba[i], rgba[i + 1], rgba[i + 2]) * 0.5) vivid++;
       for (const [q, ok] of [[p - 1, x > 0], [p + 1, x < w - 1], [p - w, y > 0], [p + w, y < h - 1]]) {
         if (ok && mask[q] === 1) {
           mask[q] = 2;
@@ -54,8 +55,9 @@ export function locateCards(rgba, width, height) {
     const [bw, bh] = [x1 - x0 + 1, y1 - y0 + 1];
     if (bw < w * 0.05) continue;
     const box = { x0: x0 * step, y0: y0 * step, x1: (x1 + 1) * step, y1: (y1 + 1) * step };
-    // White lettering on a dark-toned card (blue, brown) needs the other channel pass.
-    const card = { kind: 'card', bright: light / n > 0.78, ...box };
+    // White lettering on a dark-toned card (blue, brown) needs the other channel pass. So it does on the orange
+    // Young Adult card, almost as light as its letters; but not on the pale yellow Youth Saver, whose letters are dark.
+    const card = { kind: 'card', bright: light / n > (vivid > n * 0.55 ? 0.89 : 0.78), ...box };
     if (bw / bh > 4) {
       // The smartcard shows as its blue SMARTCARD strip, or with bits of the photo above it.
       if (blue > n * 0.5) found.push({ ...card, kind: 'smartcard' });

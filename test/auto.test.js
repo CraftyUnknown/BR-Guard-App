@@ -113,3 +113,15 @@ test('a fourthcard seen by the phone counts only for the same ticket', () => {
   assert.deepEqual([sameTicket({ card, ticket }, ticket), sameTicket({ card, ticket }, other), sameTicket({ card: 'none', ticket }, other), sameTicket({ card: 'none', ticket }, { ...other, from: 'Bawtry' }), sameTicket({ card }, other), sameTicket(null, other)], [true, false, true, false, true, true]);
   assert.equal(cleanTicket('x'), null);
 });
+
+test('an orange card with white letters is read like a dark one, a pale yellow one is not', () => {
+  const [w, h] = [600, 700];
+  const look = (rgb) => {
+    const px = new Uint8ClampedArray(w * h * 4).fill(40);
+    for (let y = 100; y < 620; y++) for (let x = 80; x < 500; x++) px.set([...rgb, 255], (y * w + x) * 4);
+    return locateCards(px, w, h).map((c) => c.bright);
+  };
+  assert.deepEqual(look([255, 209, 63]), [false], 'Young Adult');
+  assert.deepEqual(look([255, 255, 120]), [true], 'Youth Saver');
+  assert.deepEqual(look([255, 236, 150]), [true], 'paper in warm light');
+});
