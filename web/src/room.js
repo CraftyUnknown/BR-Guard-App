@@ -2,6 +2,7 @@ import { isBehind } from '../../shared/calls.js';
 import { departWarnings } from '../../shared/depart.js';
 import { alertText, describeDelay, describePast, formatTime, parseTime, ukMinutes, untilStop, zoneShift } from '../../shared/time.js';
 import { REPLIES } from './alerts.js';
+import { connectionsBox, watchConnections } from './connections.js';
 import { h, openDialog, store, toast } from './dom.js';
 import { signalView } from './drive.js';
 import { openLinkDialog } from './link.js';
@@ -44,6 +45,7 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
         h('span.dot', { 'aria-hidden': 'true' }),
         h('span.name', {}, h('span', {}, s.name, s.platform ? ' ' : null, s.platformWas ? h('s.platform.was', { 'aria-label': `Changed from platform ${s.platformWas}` }, `P${s.platformWas}`) : null, s.platformWas ? ' ' : null, s.platform ? h(`span.platform${s.platformWas ? '.changed' : ''}`, { 'aria-label': `Platform ${s.platform}` }, `P${s.platform}`) : null), Number.isInteger(s.arrival) ? h('small.arrives', {}, `${passed ? 'Arrived' : 'Arrives'} ${show(s.arrival + (passed ? s.arrived ?? s.delay : s.delay))}`) : null, passed && describePast(s) && !s.pass ? h('small.went', {}, describePast(s)) : null, s.pass ? h('small', {}, 'Passes without stopping') : null, i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
       ),
+      guard && i === next ? connectionsBox(room) : null,
     );
   };
 
@@ -199,6 +201,7 @@ const clockParts = (room) => {
     clock.replaceChildren(...clockParts(currentRoom));
     const until = document.querySelector('.until');
     const stop = currentRoom.stops[currentRoom.next];
+    if (document.querySelector('.room.guard')) watchConnections(currentRoom);
     // A station that is only passed moves to the passed ones as soon as its minute is over.
     const shown = [...document.querySelectorAll('.line .stop')];
     if (shown.length === currentRoom.stops.length && shown.some((el, i) => !el.classList.contains('passed') && isBehind(currentRoom.stops, currentRoom.next, i, gameMinutes(currentRoom)))) dispatchEvent(new Event('room-redraw'));

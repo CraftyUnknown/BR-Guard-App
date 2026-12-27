@@ -157,6 +157,9 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
 .delay-grid button { font-size: 1.35rem; min-height: 60px; padding: 0; font-variant-numeric: tabular-nums; }
 .custom { display: grid; grid-template-columns: 1fr auto; gap: .5rem; }
 .stack { display: grid; gap: .5rem; }
+.decline { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .5rem; }
+.decline button { border-color: #c05257; background: #571f22; }
+.decline .likely { background: #a5333a; }
 .presets { display: flex; flex-wrap: wrap; gap: .5rem; }
 
 @media (max-width: 600px) {
@@ -195,6 +198,7 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
 .scan-bar button { min-height: 44px; padding: .3rem .8rem; }
 .tariffs { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0 auto; }
 .tariff { font-weight: 600; }
+.first-area[aria-pressed=true] { background: var(--yellow); border-color: var(--yellow); color: #14202c; }
 .tariff[aria-pressed=true] { background: #17492d; border-color: #3fae6b; }
 .tariff[aria-pressed=false] { background: #571f22; border-color: #c05257; text-decoration: line-through; }
 .verdict { order: 2; padding: .8rem max(1rem, env(safe-area-inset-right)) calc(.8rem + env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); background: var(--panel); display: flex; flex-wrap: wrap; gap: .6rem 2rem; align-items: center; min-height: 7.5rem; }
@@ -451,6 +455,16 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
 .report { max-height: 56dvh; overflow-y: auto; border: 1px solid var(--rule); border-radius: 10px; }
 .report canvas { display: block; width: 100%; }
 
+/* Trains to change into, below the guard's next station */
+.connections { margin: 0 .7rem .8rem; padding: .6rem .8rem; border-radius: 10px; background: #050505; color: #ffb52e; font-variant-numeric: tabular-nums; }
+.connections h3 { font-size: .95rem; color: inherit; }
+.connections table { width: 100%; margin-top: .3rem; border-collapse: collapse; }
+.connections td { padding: .3rem .8rem .3rem 0; vertical-align: top; font-size: 1.1rem; font-weight: 600; white-space: nowrap; }
+.connections td:nth-child(2) { width: 100%; white-space: normal; }
+.connections td:last-child { padding-right: 0; text-align: right; }
+.connections td s { display: block; font-size: .85rem; font-weight: 400; opacity: .75; }
+.connections td small { display: block; font-size: .9rem; font-weight: 400; opacity: .85; }
+
 /* Departure board and the screen inside the train */
 .depboard { --led: #ffb52e; min-height: 100dvh; display: flex; flex-direction: column; background: #050505; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .depboard > header { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; padding: .6rem 1rem; background: var(--panel); }
@@ -478,9 +492,8 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
 .led td:last-child { padding-right: 0; text-align: right; white-space: nowrap; }
 .led th:last-child { text-align: right; padding-right: 0; }
 .led .plat { white-space: nowrap; text-align: center; }
-.led .late { color: #fff; }
+.led .late { color: #ff7316; }
 .led s, .train-screen s { opacity: .55; margin-right: .3em; }
-.led .calling { margin-top: 1.2rem; font-size: clamp(1rem, 2.1vw, 1.8rem); line-height: 1.4; }
 .led-note { font-size: 1.2rem; max-width: 46ch; }
 .train-info { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; background: #0a1b33; overflow-y: auto; }
 .train-info[open] { display: flex; flex-direction: column; }

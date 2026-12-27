@@ -290,3 +290,36 @@ test('an "Off-Peak" that stands where it should is not made "Super Off-Peak"', (
   const { fields } = parseTicket([w('From', 0, 0, 40), w('Worham', 100, 0, 160), w('To', 0, 25, 20), w('Leaton', 100, 25, 150), w('Travel Date', 0, 50, 80), w('27/12/2026', 100, 50, 170), w('Ticket Type', 0, 75, 80), w('Off-Peak', 100, 75, 165), w('Return', 170, 75, 220), w('Class', 0, 100, 40), w('Standard', 100, 100, 165)]);
   assert.deepEqual([fields.type, fields.tariff], ['Off-Peak Return', 'offpeak']);
 });
+
+test('in the first class area only first class tickets are good, and nothing is asked', () => {
+  let firstArea = true;
+  const inArea = (fields) => validateTicket(fields, { stops, next: 2, today: '2026-12-26', firstArea });
+  const first = { ...plain, class: 'First' };
+  const standard = { ...plain, class: 'Standard' };
+  assert.equal(inArea(first).status, 'valid');
+  assert.deepEqual([inArea(standard).status, inArea(standard).wrong], ['invalid', ['class']]);
+  assert.deepEqual(inArea({ ...standard, discount: 'Network' }).wrong, ['class'], 'no need for the fourthcard any more');
+  assert.equal(inArea(plain).status, 'reading', 'its class was not legible yet');
+  assert.deepEqual(inArea({ ...plain, kind: 'eticket' }).wrong, ['type'], 'an e-ticket only says so if it is first class');
+  assert.equal(inArea({ ...first, date: '2026-12-25' }).status, 'invalid');
+  const read = (fields) => ({ fields, boxes: [{ key: 'class', x0: 3 }], accept: { x0: 9 } });
+  const click = (fields) => chooseClick(read(fields), inArea(fields), { accept: true, reject: true });
+  assert.deepEqual([click(first).action, click(standard).action, click(standard).box.x0], ['accept', 'reject', 3]);
+
+  // Switched on or off while a ticket is on show
+  const scan = new TicketScan(inArea);
+  firstArea = false;
+  scan.add({ ...standard, discount: 'Network' }, true);
+  assert.equal(scan.wantsCard, true);
+  firstArea = true;
+  assert.equal(scan.again().result.status, 'invalid');
+  assert.equal(scan.wantsCard, false);
+  firstArea = false;
+  scan.reset();
+  scan.add(first, true);
+  assert.equal(scan.wantsClass, true);
+  firstArea = true;
+  assert.equal(scan.again().result.status, 'valid');
+  firstArea = false;
+  assert.equal(scan.again().result.status, 'valid', 'stays answered');
+});
