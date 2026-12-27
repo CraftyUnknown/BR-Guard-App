@@ -10,7 +10,8 @@ export function chooseClick(read, verdict, config) {
   if (verdict.status === 'invalid') {
     if (!config.reject) return null;
     for (const [i, key] of verdict.wrong.entries()) {
-      const target = boxes.find((b) => b.key === key);
+      // A card that was shown to the phone is not on this screen; its line on the ticket is.
+      const target = boxes.find((b) => b.key === key) ?? (['card', 'cardUntil'].includes(key) ? boxes.find((b) => b.key === 'discount') : undefined);
       if (target) return { action: 'reject', box: target, text: `Rejected: ${verdict.reasons[i]}` };
     }
     return null;
@@ -18,4 +19,18 @@ export function chooseClick(read, verdict, config) {
   const smartcard = boxes.find((b) => b.key === 'smartcard');
   if (fields.smartcardSeen && !fields.kind && smartcard) return config.smartcard ? { action: 'smartcard', box: smartcard, text: 'Scanned smartcard' } : null;
   return null;
+}
+
+/** What the phone learned about the fourthcard, added to what the computer reads from its screen. */
+export function withCard(fields, card) {
+  if (!card || !fields.discount) return fields;
+  if (card === 'none') return { ...fields, noCard: true };
+  return fields.card ? fields : { ...fields, card: card.name, cardUntil: card.until };
+}
+
+/** card as sent by a phone: 'none', { name, until } or null. */
+export function cleanCard(card) {
+  if (card === 'none') return card;
+  if (typeof card?.name !== 'string' || !card.name || !/^\d{4}-\d{2}-\d{2}$/.test(card.until)) return null;
+  return { name: card.name.slice(0, 40), until: card.until };
 }

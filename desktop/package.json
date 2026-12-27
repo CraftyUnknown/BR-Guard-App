@@ -17,9 +17,11 @@
     "files": [
       "main.js",
       "updates.js",
+      "health.js",
       "preload.cjs",
       "overlay-preload.cjs",
-      "build/**"
+      "build/**",
+      "icon.png"
     ],
     "npmRebuild": false,
     "asarUnpack": [

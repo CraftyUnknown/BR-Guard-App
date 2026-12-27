@@ -204,6 +204,10 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
 .verdict.valid { background: #1d7a43; }
 .verdict.invalid { background: #b3232a; }
 .verdict.check { background: #8a5200; }
+.verdict.card { background: #1f4f8f; }
+.card-step { display: flex; flex-wrap: wrap; gap: .6rem; flex: 1 1 100%; }
+.card-step[hidden] { display: none; }
+.card-step button { flex: 1 1 12rem; min-height: 56px; font-size: 1.15rem; }
 .facts { flex: 2 1 20rem; display: flex; flex-wrap: wrap; gap: .3rem 1.3rem; }
 .facts dt { font-size: .8rem; opacity: .85; }
 .facts dd { font-weight: 650; }

@@ -26,6 +26,8 @@ The apps look for a new version when they start and every six hours while open.
 
 Apps from before this feature have to be replaced by hand once.
 
+**The desktop window stays black or empty?** Install the newest version first. If it still happens, the file `%APPDATA%\BR Guard Desktop\log.txt` says what went wrong. It stays on your computer unless you send it to someone.
+
 ## Playing together
 
 1. **Create a room:** choose your role, photograph the game's Schedule panel or the timetable on the driver's screen (or pick a screenshot), check the stations and choose the service type. Names are compared with the game's stations: clear matches are filled in, and for the rest you get suggestions to tap. Platforms and separate arrival times on the driver's timetable are read too. Stations the train only passes are listed smaller and never become the next station.
@@ -147,11 +149,17 @@ With the guard's PC linked, pressing **Z** or **Y** sends the driver "Depart" fo
 
 ## How tickets are judged
 
+1. **Scan the ticket.** If something on it is wrong, it is declined at once.
+2. **Scan the fourthcard**, if the ticket lists one. The app remembers the ticket meanwhile. If the passenger has none, tap **No Fourthcard**: the ticket is declined, and with *Reject invalid tickets* switched on the computer clicks the fourthcard on the ticket as the reason.
+
+If the ticket and the fourthcard are in view together, both are checked in one go.
+
 | Result | Meaning |
 | --- | --- |
 | **Valid** | Every field was read and is fine |
-| **Invalid** | Type not allowed now, wrong or expired date, stop not on this train, already passed or still ahead, wrong direction, expired or wrong fourthcard |
-| **Check** | A person should look: smartcard not scanned, required fourthcard not seen, return dated before today, or a station name that is nearly right |
+| **Invalid** | Type not allowed now, wrong or expired date, stop not on this train, already passed or still ahead, wrong direction, expired, wrong or missing fourthcard |
+| **Fourthcard** | The ticket is read; its fourthcard comes next |
+| **Check** | A person should look: smartcard not scanned, return dated before today, or a station name that is nearly right |
 | **Scanning** | Something has not been read yet; it is never called valid in this state |
 
 Allowed ticket types and today's date come from the info panel at the bottom right of the game when the camera sees it. You can also tap the ticket types at the top of the scanner.

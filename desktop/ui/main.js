@@ -1,6 +1,6 @@
 import '@fontsource-variable/overpass';
 import QRCode from 'qrcode';
-import { chooseClick } from '../../shared/auto.js';
+import { chooseClick, withCard } from '../../shared/auto.js';
 import { doorNotice, DoorTracker, findDoors } from '../../shared/doors.js';
 import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
 import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
@@ -66,7 +66,8 @@ const connection = new Connection({
   other(msg) {
     if (msg.t === 'pair') drawPairing(msg.code);
     if (msg.t === 'desktop-result') note(msg.text);
-    if (msg.t === 'scan' && config.trigger === 'phone') check(msg.status);
+    // Only the guard can tell that there is no fourthcard, so that always counts.
+    if (msg.t === 'scan' && (config.trigger === 'phone' || msg.card === 'none')) check(msg);
   },
 });
 
@@ -167,7 +168,8 @@ function draw() {
       ...[['top', 'Top centre'], ['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left']].map(([v, t]) => h('option', { value: v, selected: v === config.corner }, t))) : null);
 
   const guardParts = () => [
-    h(`section.result.${verdict.status}`, { role: 'status' }, h('strong', {}, { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Waiting' }[verdict.status]), h('p', {}, verdict.reasons.join('. '))),
+    h(`section.result.${verdict.status}`, { role: 'status' }, h('strong', {}, { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Waiting' }[verdict.status]), h('p', {}, verdict.reasons.join('. ')),
+      verdict.needsCard ? h('button', { onclick: () => check({ status: 'invalid', card: 'none' }, true) }, 'No Fourthcard') : null),
     h('section', {}, h('h2', {}, 'Signal to driver'),
       option('signal', 'Send “Depart” when I press Z or Y', 'Only while Roblox is in front, and not while you type in its chat. No other keys are recorded.')),
     overlayPart(),
@@ -249,7 +251,7 @@ async function snap() {
   return accept && { ...shot, accept };
 }
 
-async function look() {
+async function look(card) {
   const shot = await snap();
   if (!shot) return null;
   const withPanel = Date.now() - panel.seenAt > 15_000;
@@ -258,6 +260,7 @@ async function look() {
   if (read.panel.today) panel.today = read.panel.today;
   if (read.panel.returnsUntil) panel.returnsUntil = read.panel.returnsUntil;
   Object.assign(panel.tariffs, read.panel.tariffs);
+  read.fields = withCard(read.fields, card);
   const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, today: panel.today ?? ukToday(), returnsUntil: panel.returnsUntil, tariffs: panel.tariffs });
   return { shot, read, result, id: JSON.stringify([read.fields, result.status]) };
 }
@@ -266,13 +269,19 @@ let busy = false;
 let done = { id: null, at: 0, tries: 0 };
 let counted = null;
 
-/** One full check: read, decide, make sure nothing changed, then click. */
-async function check(phoneStatus = null, manual = false) {
-  if (busy || !room || role !== 'desktop') return;
+/** One full check: read, decide, make sure nothing changed, then click. phone: { status, card } as checked there. */
+async function check(phone = null, manual = false, tries = 20) {
+  if (!room || role !== 'desktop') return;
+  if (busy) {
+    // The guard's answer must not get lost behind a look that is still going on.
+    if (phone && tries > 0) setTimeout(() => check(phone, manual, tries - 1), 250);
+    return;
+  }
+  const phoneStatus = phone?.status;
   busy = true;
   const wanted = { ...config };
   try {
-    const first = await look();
+    const first = await look(phone?.card);
     if (!first) {
       if (manual || phoneStatus) {
         verdict = { status: 'reading', reasons: ['No open ticket found on this screen'] };
