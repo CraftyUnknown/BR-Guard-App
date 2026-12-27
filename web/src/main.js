@@ -42,7 +42,7 @@ const show = (el) => app.replaceChildren(el);
 const driveBox = h('div.drive-box');
 let driveTimer;
 let braking = 0;
-const dangerBox = h('div.danger', { role: 'alert', hidden: true });
+const dangerBox = h('div.red-signal', { role: 'alert', hidden: true });
 document.body.append(dangerBox);
 let driving = null;
 let dangerFor = null;

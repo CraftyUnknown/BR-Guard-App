@@ -389,7 +389,7 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
 .more-pages { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: .6rem; }
 .more-pages button { display: grid; justify-content: start; justify-items: start; text-align: left; padding: .7rem 1rem; line-height: 1.3; }
 .more-pages span { color: var(--muted); font-weight: 450; }
-.page { max-width: 680px; margin: 0 auto; display: grid; gap: 1.2rem; padding: calc(1rem + env(safe-area-inset-top)) max(1.1rem, env(safe-area-inset-right)) calc(2rem + env(safe-area-inset-bottom)) max(1.1rem, env(safe-area-inset-left)); }
+.page { max-width: 680px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.2rem; padding: calc(1rem + env(safe-area-inset-top)) max(1.1rem, env(safe-area-inset-right)) calc(2rem + env(safe-area-inset-bottom)) max(1.1rem, env(safe-area-inset-left)); }
 .page > header { display: flex; align-items: center; gap: .5rem; min-width: 0; }
 .page > header .quiet { padding-left: 0; }
 .page > header h1 { overflow-wrap: anywhere; min-width: 0; }
@@ -470,10 +470,10 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
 }
 
 /* Red signal ahead: above everything, but taps go through to what is below */
-.danger { position: fixed; z-index: 55; left: 50%; top: calc(.6rem + env(safe-area-inset-top)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 1rem); padding: .85rem 1.1rem .65rem; border: 3px solid #fff; border-radius: 12px; background: #d3121f; color: #fff; font-size: clamp(1.15rem, 5.2vw, 2.4rem); font-weight: 800; line-height: 1.1; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
-.danger.moving { animation: danger 1s steps(1) infinite; }
-@keyframes danger { 50% { background: #fff; color: #d3121f; border-color: #d3121f; } }
-@media (prefers-reduced-motion: reduce) { .danger.moving { animation: none; } }
+.red-signal { position: fixed; z-index: 55; left: 50%; top: calc(.6rem + env(safe-area-inset-top)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 1rem); padding: .85rem 1.1rem .65rem; border: 3px solid #fff; border-radius: 12px; background: #d3121f; color: #fff; font-size: clamp(1.15rem, 5.2vw, 2.4rem); font-weight: 800; line-height: 1.1; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+.red-signal.moving { animation: red-signal 1s steps(1) infinite; }
+@keyframes red-signal { 50% { background: #fff; color: #d3121f; border-color: #d3121f; } }
+@media (prefers-reduced-motion: reduce) { .red-signal.moving { animation: none; } }
 .update { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .7rem 1rem; border: 2px solid var(--yellow); border-radius: 10px; }
 .update span { flex: 1 1 14rem; }
 .update .button { text-decoration: none; }

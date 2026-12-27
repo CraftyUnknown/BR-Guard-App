@@ -44,6 +44,7 @@ export function openAccount({ onLeave, onFollow, tab = null }) {
     const names = me ? [['stats', 'Statistics'], ['friends', 'Friends'], ['leaders', 'Leaderboard'], ['settings', 'Settings']] : [['stats', 'Sign in'], ['new', 'New account'], ['leaders', 'Leaderboard']];
     if (!names.some(([n]) => n === current) && current !== 'recover') current = 'stats';
     tabs.replaceChildren(switches(names, current, open, 'Pages'));
+    tabs.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     el.querySelector('h1').textContent = me ? me.name : 'Account';
     const page = me ? { stats, friends, leaders, settings }[current] : { stats: signIn, new: register, recover, leaders }[current];
     if (!body.children.length) body.replaceChildren(h('p.hint', {}, 'Loading'));
