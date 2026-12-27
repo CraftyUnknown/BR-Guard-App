@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Rooms } from '../server/rooms.js';
-import { callsOnly, isBehind, lastCall, nextCall } from '../shared/calls.js';
+import { afterEditing, callsOnly, isBehind, lastCall, nextCall } from '../shared/calls.js';
 import { describePast } from '../shared/time.js';
 import { trainPosition } from '../shared/network.js';
 import { followRoom, newShift } from '../shared/shift.js';
@@ -141,4 +141,34 @@ test('passed stations keep their delay', () => {
   assert.deepEqual(went('Leaton West').slice(0, 2), [3, 0]);
   assert.equal(describePast({ delay: 0 }), '');
   assert.equal(describePast({ delay: 5 }), '5 min late');
+});
+
+test('a time corrected by hand is not overwritten from the driver’s screen', () => {
+  const { rooms, room } = open('22:10');
+  const report = (more) => rooms.syncCab(room, { station: 'Leaton', delay: 0, platforms: {}, departure: 1339, ...more });
+  report();
+  assert.equal(room.stops[2].time, 1339);
+  const edited = room.stops.map((s) => (s.name === 'Leaton' ? { ...s, time: 1342, byHand: true } : s));
+  rooms.act(room, 'guard', { type: 'timetable', service: 'Commuter', next: 2, stops: edited });
+  report();
+  report({ delay: 1 });
+  assert.deepEqual([room.stops[2].time, room.stops[2].delay], [1342, 1]);
+  // Saved once more without touching it
+  rooms.act(room, 'guard', { type: 'timetable', service: 'Commuter', next: 2, stops: structuredClone(room.stops) });
+  report({ delay: 1 });
+  assert.equal(room.stops[2].time, 1342);
+  rooms.syncCab(room, { station: 'Belmond Green', delay: 1, platforms: {}, departure: 1345 });
+  assert.equal(room.stops[4].time, 1345, 'others still follow the screen');
+});
+
+test('saving an edited timetable does not take the train back to when the form was opened', () => {
+  const list = (...times) => ['A', 'B', 'C'].map((name, i) => ({ name, time: times[i], arrival: null, platform: '1', pass: false }));
+  const opened = { next: 0, stops: list(10, 20, 30) };
+  const now = { next: 1, stops: list(10, 21, 30).map((s) => (s.name === 'C' ? { ...s, platform: '4' } : s)) };
+  const form = { service: 'Local', next: 0, stops: list(10, 20, 35) };
+  form.stops[2].byHand = true;
+  const saved = afterEditing(opened, now, form);
+  assert.deepEqual([saved.next, saved.stops.map((s) => s.time), saved.stops[2].platform], [1, [10, 21, 35], '4']);
+  assert.deepEqual([afterEditing(opened, now, { ...form, nextPicked: true }).next, 'nextPicked' in saved], [0, false]);
+  assert.equal(afterEditing(opened, now, { ...form, stops: form.stops.slice(2) }).next, 0, 'the next station was removed');
 });
