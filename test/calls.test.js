@@ -95,6 +95,17 @@ test('an added station does not count others twice', () => {
   assert.deepEqual(Object.keys(shift.stops), ['A:1:Fortis Green', 'A:1:Beckford']);
 });
 
+test('a delay at a station the train passes counts from there on', () => {
+  const { rooms, room } = open('22:13');
+  const report = (station, delay) => rooms.syncCab(room, { station, delay, platforms: {} });
+  report('Fortis Green', 0);
+  report('Henley Park', 2);
+  assert.deepEqual(room.stops.map((s) => s.delay), room.stops.map((s, i) => (i < room.stops.findIndex((x) => x.name === 'Henley Park') ? 0 : 2)));
+  assert.equal(room.stops[room.next].name, 'Leaton', 'the next station is still one where it stops');
+  report('Leaton', 2);
+  assert.equal(room.stops[room.next].name, 'Leaton');
+});
+
 test('passed stations keep their delay', () => {
   const { rooms, room } = open('22:13');
   const report = (station, delay, standing) => rooms.syncCab(room, { station, delay, standing, platforms: {} });

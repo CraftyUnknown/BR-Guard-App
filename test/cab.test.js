@@ -47,7 +47,9 @@ test('standing at a station: "Depart" is about this one, not the one below it', 
   const { station, standing, arrival, departure, clock, platforms } = parseCab([top, ...rest], line);
   assert.deepEqual({ station, standing, arrival, departure, clock, platforms }, { station: 'Fleetwood', standing: true, arrival: null, departure: 1293, clock: 1295, platforms: { Fleetwood: '1', Rowton: '1' } });
   assert.equal(parseCab(rest, line), null, 'without its heading it is not taken for the next station');
-  assert.equal(parseCab([word('Pass', 363, 985, 395, 997), ...rest], line).station, 'Rowton');
+  const pass = parseCab([word('Pass', 363, 985, 395, 997), ...rest], line);
+  assert.deepEqual([pass.station, pass.passing, pass.standing, pass.departure], ['Fleetwood', true, false, 1293]);
+  assert.equal(parseCab([word('Pass', 363, 985, 395, 997), ...rest], [line[1]]).station, 'Rowton', 'not on the timetable: the stop after it');
   const t = new CabTracker();
   const seen = [1, 2, 3].map(() => t.add(parseCab([top, ...rest], line), line)).at(-1);
   assert.deepEqual([seen.station, seen.departure, seen.delay], ['Fleetwood', 1293, 2]);
@@ -183,4 +185,19 @@ test('only a real press of Z or Y in the game is a signal', () => {
   keys.release('signal');
   keys.press('end', game);
   assert.ok(keys.press('signal', game));
+});
+
+test('the delay at a station the train passes', () => {
+  const word = (text, x0, y0, x1, y1) => ({ text, conf: 90, x0, y0, x1, y1 });
+  const line = [{ name: 'Fortis Green', time: 1333 }, { name: 'Henley Park', time: 1334, pass: true }, { name: 'Leaton', time: 1340 }];
+  const panel = (expected, clock, then = ['stop', 'at']) => [word('Pass', 363, 985, 395, 997), word('Henley', 363, 1002, 420, 1016), word('Park', 425, 1002, 463, 1016), word('22:14', 615, 1002, 658, 1016), word('Platform', 363, 1022, 425, 1034), word('2', 430, 1022, 435, 1034),
+    ...(expected ? [word('Expt.', 580, 1022, 612, 1034), word(expected, 616, 1022, 658, 1034)] : []),
+    word('Then', 363, 1046, 392, 1058), ...then.map((t, i) => word(t, 396 + i * 28, 1046, 420 + i * 28, 1058)), word('Leaton', 363, 1064, 412, 1076), word('22:20', 625, 1064, 658, 1076), word(clock, 593, 1090, 658, 1104)];
+  const read = (...args) => { const t = new CabTracker(); const cab = parseCab(panel(...args), line); return [1, 2, 3].map(() => t.add(cab, line)).at(-1); };
+  const late = read('22:16', '22:12:10');
+  assert.deepEqual([late.station, late.delay, late.departure, late.platforms['Henley Park']], ['Henley Park', 2, 1334, '2']);
+  assert.equal(read(null, '22:12:10').delay, 0);
+  assert.equal(read(null, '22:17:10').delay, 3, 'its time is over and it is not passed yet');
+  assert.equal(read('22:16', '22:12:10', ['pass']).delay, 2, 'another one to pass after it');
+  assert.deepEqual(parseCab(panel('22:16', '22:12:10'), [line[0], line[2]], ['Henley Park']).missing, { name: 'Henley Park', time: 1334, arrival: null, platform: '2', pass: true });
 });

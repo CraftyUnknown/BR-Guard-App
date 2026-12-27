@@ -63,16 +63,18 @@ const dangerBox = h('div.red-signal', { role: 'alert', hidden: true });
 document.body.append(dangerBox);
 let driving = null;
 let dangerFor = null;
+const newDanger = (red, before) => red && red !== before && (!before || (red !== 'ahead' && before !== 'ahead'));
 setInterval(() => dangerView(dangerBox, driving), 200);
 function showDrive(drive) {
   clearTimeout(driveTimer);
   driving = drive && { ...drive, at: Date.now() };
-  const red = dangerView(dangerBox, driving) ? drive.signal.name : null;
-  if (red && red !== dangerFor) {
+  const red = dangerView(dangerBox, driving) ? drive.signal.name ?? 'ahead' : null;
+  if (newDanger(red, dangerFor)) {
     chime('alert');
     speak(`Danger. Signal ${red} is red`);
   }
-  dangerFor = red;
+  // Named after a moment, it is still the same one.
+  dangerFor = red === 'ahead' ? dangerFor ?? red : red;
   driveBox.replaceChildren(...[driveView(drive)].filter(Boolean));
   const level = drive?.brake?.level ?? 0;
   if (level > braking) {

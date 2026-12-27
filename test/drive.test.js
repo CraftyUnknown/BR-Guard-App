@@ -164,3 +164,41 @@ test('a signal without a distance is known by its name below lit lamps', () => {
   for (const now of [0, 700]) far.add({ speed: 50, signal: { ...signal, distance: 0.5 } }, { now });
   assert.equal(far.add({ speed: 50, signal }, { now: 1400 }).signal.distance, 0.5);
 });
+
+test('a signal with lit lamps stays, even if its name is not legible', () => {
+  const t = new DriveTracker();
+  const add = (now, signal) => t.add({ speed: 60, signal }, { now }).signal;
+  for (const now of [0, 700]) add(now, { name: 'FT218', distance: 0.02, aspect: 'yellow' });
+  assert.equal(add(1400, { name: null, distance: 0.01, aspect: 'yellow' }).name, 'FT218', 'for a moment still the same');
+  add(2100, { name: null, distance: 0.5, aspect: 'yellow' });
+  assert.deepEqual(add(2800, { name: null, distance: 0.49, aspect: 'yellow' }), { name: null, distance: 0.49, aspect: 'yellow' }, 'farther away: the next one');
+  add(3500, { name: null, distance: null, aspect: 'red' });
+  assert.equal(add(4200, { name: null, distance: null, aspect: 'red' }).aspect, 'red');
+  assert.equal(dangerText({ signal: { name: null, distance: null }, speed: 0, at: 0 }), 'Signal ahead - Danger');
+});
+
+test('names with three letters, and digits read as letters', () => {
+  const read = (name) => parseSignal([word(name, 1923, 1079, 1966, 1090), word('in', 1911, 1098, 1920, 1109), word('0.40mi', 1924, 1098, 1979, 1109)])?.name;
+  assert.deepEqual(['AVH3', 'MBI072', 'LTO20', 'FT2:8', 'AVE0'].map(read), ['AVH3', 'MB1072', 'LT020', 'FT218', undefined]);
+});
+
+test('scenery where a signal was is not taken for lamps', () => {
+  const [width, height] = [120, 120];
+  const draw = (paint) => {
+    const px = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) px.set([...(paint(x, y) ?? [40, 40, 50]), 255], (y * width + x) * 4);
+    return signalAspect(px, width, { x: 60, y: 108, unit: 1, alone: true });
+  };
+  assert.equal(draw((x, y) => (Math.hypot(x - 60, y - 40) < 10 ? [60, 220, 120] : null)), 'green');
+  assert.equal(draw((x, y) => (y > 30 && y < 55 ? [60, 220, 120] : null)), null, 'a strip of grass');
+  assert.equal(draw(() => [60, 220, 120]), null);
+});
+
+test('a name read differently each time is still one signal', () => {
+  const t = new DriveTracker();
+  const read = (names, from) => names.map((name, i) => t.add({ speed: 60, signal: { name, distance: from - i * 0.012, aspect: 'yellow' } }, { now: 1000 + (at += 700) }).signal?.name);
+  let at = 0;
+  assert.deepEqual(read(['FT218', 'FT213', 'F128', 'FT2', 'FT2', 'FT218'], 0.4).slice(1), ['FT218', 'FT218', 'FT218', 'FT218', 'FT218']);
+  assert.deepEqual(read(['FT226', 'FT226'], 0.5).at(-1), 'FT226', 'the next one, with a similar name');
+  assert.deepEqual(read(['AV350', 'AV350'], 0.4).at(-1), 'AV350');
+});
