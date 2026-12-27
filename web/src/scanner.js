@@ -26,6 +26,8 @@ export function openScanner(getRoom, act, record) {
   let reported = '';
   const scan = new TicketScan(judge);
   let lookedForCode = 0;
+  let popup = null; // the question about first class
+  let drawn = null; // the boxes on show: { boxes, placed, wrong }
   let sold = null; // the QR ticket on show: { code, seen, placed, box }
 
   const video = h('video', { playsInline: true, muted: true, autoplay: true });
@@ -38,7 +40,10 @@ export function openScanner(getRoom, act, record) {
   const cameraButton = h('button', { onclick: backToCamera }, 'Scan with camera');
   const cardStep = h('div.card-step', { hidden: true },
     h('button.primary', { onclick: () => { const none = scan.noCard(); if (none) finish(none); } }, 'No Fourthcard'), cameraButton);
-  const verdict = h('section.verdict.reading', { 'aria-live': 'polite' }, h('div.verdict-text', {}, title, reasons), facts, cardStep);
+  const inFirst = (yes) => { popup?.close(); const answer = scan.inFirst(yes); if (answer) finish(answer); };
+  const classButtons = () => [h('button.primary', { onclick: () => inFirst(true) }, 'Yes, in first class'), h('button', { onclick: () => inFirst(false) }, 'No, decline')];
+  const classStep = h('div.card-step', { hidden: true }, ...classButtons());
+  const verdict = h('section.verdict.reading', { 'aria-live': 'polite' }, h('div.verdict-text', {}, title, reasons), facts, cardStep, classStep);
   const tariffs = h('div.tariffs', { role: 'group', 'aria-label': 'Ticket types valid now' });
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => file.files[0] && readStill(file.files[0]) });
   const nextButton = h('button', { onclick: resume }, 'Next ticket');
@@ -55,6 +60,8 @@ export function openScanner(getRoom, act, record) {
   dialog.addEventListener('close', () => {
     removeEventListener('ticket-checked', showSold);
     running = false;
+    popup?.close();
+    resized.disconnect();
     stream?.getTracks().forEach((t) => t.stop());
   });
 
@@ -103,8 +110,10 @@ export function openScanner(getRoom, act, record) {
     const step = !sold && scan.wantsCard && !!result.needsCard;
     cardStep.hidden = !!sold || !scan.wantsCard;
     cameraButton.hidden = still.hidden || !stream;
-    verdict.className = `verdict ${step ? 'card' : result.status}`;
-    title.textContent = step ? 'Fourthcard' : TITLES[result.status];
+    const first = !sold && scan.wantsClass;
+    classStep.hidden = !first;
+    verdict.className = `verdict ${step || first ? 'card' : result.status}`;
+    title.textContent = step ? 'Fourthcard' : first ? 'First class' : TITLES[result.status];
     // The first reason only says that no card was seen, which is what this step is about.
     reasons.textContent = step ? [`Now scan the ${result.needsCard} Fourthcard`, ...result.reasons.slice(1)].join('. ') : result.reasons.join('. ');
     const values = {
@@ -121,8 +130,32 @@ export function openScanner(getRoom, act, record) {
     facts.replaceChildren(...Object.entries(values).filter(([, v]) => v).map(([k, v]) => h('div', {}, h('dt', {}, LABELS[k]), h('dd', {}, v))));
   }
 
+  /** Asks once per ticket; closing the popup leaves the same buttons below the picture. */
+  function askClass(asked) {
+    if (asked || !scan.wantsClass || popup || sold) return;
+    const { from, to, type } = scan.asking.fields;
+    navigator.vibrate?.(80);
+    popup = openDialog(() => [h('h2', {}, 'Is the passenger sitting in first class?'), h('p', {}, `${type}, ${from} to ${to}`), h('div.stack', {}, ...classButtons())], 'sheet');
+    popup.addEventListener('close', () => { popup = null; });
+  }
+
+  /** How the photo sits on the screen. It moves when the panel below grows or the phone is turned. */
+  function placeStill() {
+    const { width, height } = overlay.getBoundingClientRect();
+    const k = Math.min(width / still.width, height / still.height);
+    return { k, x: (width - still.width * k) / 2, y: (height - still.height * k) / 2 };
+  }
+  const resized = new ResizeObserver(() => {
+    if (still.hidden || !drawn) return;
+    const placed = placeStill();
+    if (sold) sold.placed = placed;
+    drawBoxes(drawn.boxes, placed, drawn.wrong);
+  });
+  resized.observe(overlay);
+
   /** Red squares around everything recognised. placed: how the frame sits on the screen. */
   function drawBoxes(boxes, placed, wrong = []) {
+    drawn = { boxes, placed, wrong };
     const ratio = window.devicePixelRatio || 1;
     const { width, height } = overlay.getBoundingClientRect();
     overlay.width = width * ratio;
@@ -155,12 +188,12 @@ export function openScanner(getRoom, act, record) {
   function report(result, fields, fresh = false) {
     if (result.status === 'reading') reported = '';
     if (result.status === 'reading') return;
-    if (scan.wantsCard) return; // no answer before the fourthcard
+    if (scan.wantsCard || scan.wantsClass) return; // no answer yet
     const ticket = JSON.stringify([result, fields.from, fields.to, fields.type, fields.card]);
     if (ticket === reported) return;
     record({ ...result, type: fields.type, from: fields.from, to: fields.to }, { same: reported !== '', fresh });
     reported = ticket;
-    if (result.status !== 'check' && getRoom().desktop.online) act({ type: 'scan', status: result.status, card: fields.noCard ? 'none' : fields.card && fields.cardUntil ? { name: fields.card, until: fields.cardUntil } : null });
+    if (result.status !== 'check' && getRoom().desktop.online) act({ type: 'scan', status: result.status, card: fields.noCard ? 'none' : fields.card && fields.cardUntil ? { name: fields.card, until: fields.cardUntil } : null, first: fields.inFirst });
   }
 
   /** Finds the QR code of a ticket sold in the app: { code, box } in picture coordinates, or null. */
@@ -223,7 +256,7 @@ export function openScanner(getRoom, act, record) {
 
   async function loop() {
     while (running) {
-      if (loading || !still.hidden || video.readyState < 2 || document.hidden || !video.videoWidth) {
+      if (loading || popup || !still.hidden || video.readyState < 2 || document.hidden || !video.videoWidth) {
         await new Promise((r) => setTimeout(r, 200));
         continue;
       }
@@ -250,10 +283,12 @@ export function openScanner(getRoom, act, record) {
         if (turn !== photo) continue;
         region = read.boxes.length ? read.region : null;
         learn(read.panel);
+        const asked = scan.wantsClass;
         const { fields, result, firm } = scan.add(read.fields, read.sure);
         drawBoxes(read.boxes, placed, result.wrong);
         if (firm) report(result, fields);
         show(firm ? result : { status: 'reading', reasons: ['Hold steady'] }, fields);
+        askClass(asked);
       } catch (err) {
         console.error(err);
         reasons.textContent = 'The text reader could not start. Close this and try again.';
@@ -281,24 +316,22 @@ export function openScanner(getRoom, act, record) {
       drawBoxes([], { k: 1, x: 0, y: 0 });
       const code = findCode(canvas, 1600) ?? findCode(canvas, 700);
       if (code) {
-        const area = overlay.getBoundingClientRect();
-        const scale = Math.min(area.width / canvas.width, area.height / canvas.height);
         sold = null;
-        return useCode(code, { k: scale, x: (area.width - canvas.width * scale) / 2, y: (area.height - canvas.height * scale) / 2 });
+        return useCode(code, placeStill());
       }
       sold = null;
       const read = await readFrame(frameFrom(canvas), getRoom().stops);
       if (!running || turn !== photo) return;
       learn(read.panel);
-      const view = overlay.getBoundingClientRect();
-      const k = Math.min(view.width / canvas.width, view.height / canvas.height);
+      const asked = scan.wantsClass;
       const { fields, result } = scan.add(read.fields, true);
-      drawBoxes(read.boxes, { k, x: (view.width - canvas.width * k) / 2, y: (view.height - canvas.height * k) / 2 }, result.wrong);
+      drawBoxes(read.boxes, placeStill(), result.wrong);
       if (result.status === 'reading') result.reasons = [read.boxes.length ? `${result.reasons[0]}. Try a closer photo` : 'No ticket found in this photo'];
       show(result, fields);
       if (second && scan.wantsCard) reasons.textContent = 'No fourthcard found in this photo. Try another one, or use the camera.';
       reported = '';
       report(result, fields, true);
+      askClass(asked);
     } catch (err) {
       console.error(err);
       if (turn !== photo) return;
@@ -312,7 +345,7 @@ export function openScanner(getRoom, act, record) {
   function finish({ fields, result }) {
     photo++;
     loading = false;
-    drawBoxes([], { k: 1, x: 0, y: 0 });
+    if (drawn) drawBoxes(drawn.boxes, drawn.placed, result.wrong); // marks what it was declined for
     report(result, fields);
     show(result, fields);
   }

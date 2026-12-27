@@ -21,8 +21,13 @@ export function chooseClick(read, verdict, config) {
   return null;
 }
 
-/** What the phone learned about the fourthcard, added to what the computer reads from its screen. */
-export function withCard(fields, card) {
+/** What the guard told the phone, or it saw of the fourthcard, added to what the computer reads from its screen. */
+export function withPhone(fields, { card = null, first = null } = {}) {
+  const known = withCard(fields, card);
+  return typeof first === 'boolean' && fields.class === 'First' ? { ...known, inFirst: first } : known;
+}
+
+function withCard(fields, card) {
   if (!card || !fields.discount) return fields;
   if (card === 'none') return { ...fields, noCard: true };
   return fields.card ? fields : { ...fields, card: card.name, cardUntil: card.until };
