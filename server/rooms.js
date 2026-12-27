@@ -216,7 +216,7 @@ export class Rooms {
     const distance = number(signal?.distance, 100);
     const drive = {
       speed: number(value.speed, 200), limit: number(value.limit, 200), distance: number(value.distance, 100), over: value.over === true,
-      signal: !signal || typeof signal !== 'object' || (distance === null && signal.distance !== null) || !cleanText(signal.name, 8) ? null : { name: cleanText(signal.name, 8), distance, aspect: signal.aspect in ASPECTS ? signal.aspect : null },
+      signal: !signal || typeof signal !== 'object' || (distance === null && signal.distance !== null) || (!cleanText(signal.name, 8) && !(signal.aspect in ASPECTS)) ? null : { name: cleanText(signal.name, 8) || null, distance, aspect: signal.aspect in ASPECTS ? signal.aspect : null },
       brake: brake && [1, 2].includes(brake.level) ? { for: cleanText(brake.for, 40), level: brake.level } : null,
     };
     room.drive = { ...drive, at: this.now() };

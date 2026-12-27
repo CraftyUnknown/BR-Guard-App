@@ -386,6 +386,7 @@ const driveTracker = new DriveTracker();
 let anchor = null; // where the panel is, which the speedometer stands beside
 let signalAt = null; // where the signal's name was found last
 let signalMissed = 0;
+let signalSpot = null; // the same, but kept as long as lamps are lit there
 let signalLook = 0;
 let nextStop = null; // the station the train is to stop at, while under way
 let drive = null;
@@ -427,6 +428,7 @@ async function followDrive() {
       return name ? { name, distance: null, x: at.x, y: at.y, h: at.h } : null;
     };
     let found = null;
+    let place = null; // a signal whose name was not legible
     const around = signalAt !== null;
     if (around) {
       const area = nameAt(signalAt);
@@ -435,26 +437,37 @@ async function followDrive() {
       if (!found) {
         // One way of reading often gets the name and the other the distance.
         const more = await read(area, 'light');
-        const at = signalPlace(words) ?? signalPlace(more);
+        const at = place = signalPlace(words) ?? signalPlace(more);
         found = parseSignal(more, signalAt) ?? await spell([...words, ...more], at) ?? await shape(at) ?? await named(words) ?? await named(more);
       }
     } else {
       const places = [signalCorner(unit, width, height, width, height), signalStep(anchor, unit, width, height, signalLook++), signalStep(anchor, unit, width, height, signalLook++)];
-      for (const place of places) {
+      for (const part of places) {
         if (found) break;
         // Full screen reads best in grey, a small window in light.
-        const words = await read(place, place === places[0] ? 'grey' : 'light');
+        const words = await read(part, part === places[0] ? 'grey' : 'light');
         const at = signalPlace(words);
+        place ??= at;
         found = parseSignal(words) ?? (at ? await spell(words, at) ?? await closer(at) : await named(words));
       }
     }
     if (!found) {
       signalMissed = around ? signalMissed + 1 : 0;
       if (signalMissed > 3) signalAt = null;
+      // Lit lamps show that it is there. Only its name is missing.
+      for (const at of [place, signalSpot]) {
+        const aspect = at && signalAspect(pixels, width, { ...at, unit, alone: true });
+        if (!aspect) continue;
+        signalSpot = at;
+        return { name: null, distance: at === place ? at.distance : null, aspect };
+      }
+      signalSpot = null;
       return null;
     }
+    // One letter before the number is mostly a second one overlooked.
+    if (/^[A-Z]\d/.test(found.name)) found = await shape({ ...found, name: undefined }) ?? found;
     signalMissed = 0;
-    signalAt = found;
+    signalAt = signalSpot = found;
     return { name: found.name, distance: found.distance, aspect: signalAspect(pixels, width, { ...found, unit }) };
   };
   const [speed, limit, distance, next] = await Promise.all([
@@ -467,8 +480,9 @@ async function followDrive() {
   drive = { ...driveTracker.add({ speed: speed?.n ?? null, limit: limit?.n ?? null, distance, signal: next }, { stop: nextStop, timing: config.braking }), at: now };
   if (drive.speed === null && drive.signal === null) drive = null;
   if (config.brakeSound && drive?.brake && drive.brake.level > (was?.brake?.level ?? 0)) chime('soon');
-  const red = (d) => d?.signal?.aspect === 'red' && d.signal.name;
-  if (config.danger && config.brakeSound && red(drive) && red(drive) !== red(was)) chime('alert');
+  const red = (d) => d?.signal?.aspect === 'red' && (d.signal.name ?? 'ahead');
+  // Named after a moment, it is still the same one.
+  if (config.danger && config.brakeSound && red(drive) && red(drive) !== red(was) && (!red(was) || ![red(drive), red(was)].includes('ahead'))) chime('alert');
   const { at, ...told } = drive ?? {};
   const key = JSON.stringify(told);
   if ((key !== driveSent.key || now - driveSent.at > 3000) && (drive || driveSent.key !== '{}') && connection.act({ type: 'drive', drive: drive && told })) driveSent = { key, at: now };
@@ -546,7 +560,7 @@ async function followCab() {
     const reading = cabTracker.add(cab, room.stops);
     if (reading) {
       const platform = reading.platforms[reading.station];
-      cabNote = { ok: true, text: `${cab.standing ? 'Standing at ' : cab.ends ? 'Terminates at ' : ''}${reading.station}${platform ? `, platform ${platform}` : ''}. ${cab.standing ? `Departs ${formatTime(reading.departure ?? room.stops.find((s) => s.name === reading.station).time)}. ` : ''}${describeDelay(reading.delay)}` };
+      cabNote = { ok: true, text: `${cab.standing ? 'Standing at ' : cab.ends ? 'Terminates at ' : cab.passing && room.stops.find((s) => s.name === reading.station)?.pass ? 'Passes ' : ''}${reading.station}${platform ? `, platform ${platform}` : ''}. ${cab.standing ? `Departs ${formatTime(reading.departure ?? room.stops.find((s) => s.name === reading.station).time)}. ` : ''}${describeDelay(reading.delay)}` };
       const key = JSON.stringify([reading.station, reading.delay, reading.platforms, reading.arrival, reading.departure]);
       if ((key !== sent.key || Date.now() - sent.at > 20_000) && connection.act({ type: 'cab', ...reading })) sent = { key, at: Date.now() };
     }

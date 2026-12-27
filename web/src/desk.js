@@ -147,7 +147,7 @@ export function openDesk({ add = null, onLeave }) {
       open !== room.code ? null : h('div.train-more', {},
         next ? h('p', {}, `Next: ${formatTime(next.time + delay + shift)} ${next.name}${next.platform ? `, platform ${next.platform}` : ''}, ${untilStop(next, ukMinutes() + room.clockOffset, second)}`) : null,
         h('p', {}, `Room ${room.code}. `, room.online.guard && room.online.driver ? 'Guard and driver are connected.' : room.online.guard ? 'No driver connected.' : room.online.driver ? 'No guard connected.' : 'Nobody is connected.'),
-        room.signal ? h('p', {}, `Signal ahead ${room.signal.name}: ${ASPECTS[room.signal.aspect] ?? 'not legible'}`) : null,
+        room.signal ? h('p', {}, `Signal ahead${room.signal.name ? ` ${room.signal.name}` : ''}: ${ASPECTS[room.signal.aspect] ?? 'not legible'}`) : null,
         reply ? h('p', {}, `Driver’s last reply: ${reply.text}, ${clockTime(reply.at)}`) : null,
         told ? h('p', {}, `${from(told)} wrote: “${told.text}”, ${clockTime(told.at)}`) : null,
         last ? h('p', {}, `“${last.text}” ${seen.length === 2 ? 'seen by both' : seen.length ? `seen by the ${seen[0]}` : 'not seen yet'}`) : null,

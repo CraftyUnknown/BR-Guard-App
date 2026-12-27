@@ -19,6 +19,8 @@ const time = (text) => {
  *   At Platform  18:02:14
  * While the train stands at a station, the departure moves to the top:
  *   Depart / Kenwood Palace  18:02 / Platform 2, then the next part ("Then stop at")
+ * A station without a stop is at the top as well (`passing`), with its own time and "Expt.":
+ *   Pass / Henley Park  22:14 / Platform 2  Expt. 22:16, then the next part
  * At the last station it says "Terminate at", or "Then terminate at" in the second part (`ends`).
  * `standing` tells the two apart. Returns null when the panel is not there. `station` is a name from `stops`, or null with
  * `unknown` holding what was read. `box` is where the panel is and `times` its column of times.
@@ -65,8 +67,10 @@ export function parseCab(words, stops, known = []) {
 
   // The part at the top is about now. "Then stop at" is about the station after it: only right
   // where the train passes the one at the top, otherwise the top was not legible.
+  const passes = blocks.find((b) => b.kind === 'pass' && !b.then);
+  const after = passes && blocks.find((b) => b.kind === 'stop');
   const main = blocks.find((b) => b.kind === 'stop' && !b.then) ?? blocks.find((b) => b.kind === 'depart')
-    ?? (blocks.some((b) => b.kind === 'pass' && !b.then) ? blocks.find((b) => b.kind === 'stop') : null);
+    ?? (passes && (names.includes(passes.name) || !after) ? passes : after);
   if (!main) return null;
   const standing = main.kind === 'depart' && !main.then;
   // The game shows its clock in the top bar as well, so only what is below the heading counts.
@@ -78,8 +82,9 @@ export function parseCab(words, stops, known = []) {
   // "Depart" alone could be anything; the panel has its running clock, a platform or a second part too.
   if (!(clockSeg || expected !== null || blocks.length > 1 || main.platform || (main.kind === 'stop' && names.includes(main.name)))) return null;
 
-  const timeBeside = ({ under }) => below
-    .filter((s) => s !== clockSeg && !/Exp/i.test(s.text) && s.x1 > under.x1 - 1 && Math.abs(s.cy - under.cy) < Math.max(s.h, under.h) * 0.6)
+  // The part with a station that is passed can be above the heading.
+  const timeBeside = ({ under }) => segs
+    .filter((s) => s !== clockSeg && s.x0 > label.x0 - label.h * 2 && s.x0 - label.x0 < label.h * 40 && !/Exp/i.test(s.text) && s.x1 > under.x1 - 1 && Math.abs(s.cy - under.cy) < Math.max(s.h, under.h) * 0.6)
     .map((s) => time(s.text)).find((t) => t !== null) ?? null;
   // On the way, the arrival is next to the station and its departure in the part below.
   // Timetables hold the arrival as the time of the last station.
@@ -99,8 +104,7 @@ export function parseCab(words, stops, known = []) {
   for (const b of blocks) if (b.name && b.platform) platforms[b.name] = b.platform;
   const near = segs.filter((s) => s.y0 >= main.label.y0 - 2 && s.y1 <= (clockSeg?.y1 ?? main.label.y1 + label.h * 11) + 2 && s.x0 >= main.label.x0 - label.h * 2 && s.x1 <= (clockSeg ? clockSeg.x1 + label.h * 2 : label.x0 + label.h * 28));
   const station = names.includes(main.name) ? main.name : null;
-  const departure = main.ends ? timeBeside(main) : departs ? timeBeside(departs) : null;
-  const passes = blocks.find((b) => b.kind === 'pass' && !b.then);
+  const departure = main.ends || main === passes ? timeBeside(main) : departs ? timeBeside(departs) : null;
   const last = blocks.find((b) => b.ends);
   const lacks = [passes, main, last].find((b) => others.includes(b?.name));
   const when = lacks === main ? departure : lacks && timeBeside(lacks);
