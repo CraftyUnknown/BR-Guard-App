@@ -61,7 +61,9 @@ export function parseNamedSignal(words, aspectAt, last = null) {
     const at = { distance: null, x: (w.x0 + w.x1) / 2, y: w.y0, h: w.y1 - w.y0 };
     const known = last?.name === text && Math.abs(at.x - last.x) < at.h * 2 && Math.abs(at.y - last.y) < at.h * 2;
     if (!known && !aspectAt(at)) return [];
-    return [NAME.exec(text)?.[0] === text ? { name: text, ...at } : { letters: text.slice(0, 2), ...at }];
+    // "LTO3]" lost a digit at its end, so only its letters are certain.
+    const cut = /[\]\[|!]\W*$/.test(w.text);
+    return [!cut && NAME.exec(text)?.[0] === text ? { name: text, ...at } : { letters: text.slice(0, 2), ...at }];
   });
   return found.find((f) => f.name) ?? found[0] ?? null;
 }
@@ -106,6 +108,49 @@ const colourOf = (r, g, b) => {
   if (r > 170 && r > g + 60 && r > b + 50) return 'red';
   return null;
 };
+
+/**
+ * Round lit lamps right of the driver's panel (anchor: { x, bottom }), the lowest of each column, as
+ * { x, y } with y at its lower edge. They stand out more than the letters below them, but could be something in the scenery.
+ */
+export function findLamps(px, width, height, { x, bottom }, unit) {
+  const x0 = Math.max(0, Math.round(x + 130 * unit));
+  const y0 = Math.max(0, Math.round(bottom - 125 * unit));
+  const y1 = Math.min(height, Math.round(bottom - 18 * unit));
+  const w = width - x0;
+  const h = y1 - y0;
+  if (w < 20 || h < 20) return [];
+  const colours = new Array(w * h).fill(null);
+  for (let row = 0; row < h; row++) for (let col = 0; col < w; col++) {
+    const i = ((y0 + row) * width + x0 + col) * 4;
+    colours[row * w + col] = colourOf(px[i], px[i + 1], px[i + 2]);
+  }
+  const found = [];
+  for (let start = 0; start < colours.length; start++) {
+    const colour = colours[start];
+    if (!colour) continue;
+    const b = { x0: w, y0: h, x1: 0, y1: 0, n: 0 };
+    const stack = [start];
+    colours[start] = null;
+    while (stack.length) {
+      const at = stack.pop();
+      const col = at % w;
+      const row = (at - col) / w;
+      b.n++;
+      b.x0 = Math.min(b.x0, col); b.x1 = Math.max(b.x1, col + 1);
+      b.y0 = Math.min(b.y0, row); b.y1 = Math.max(b.y1, row + 1);
+      for (const next of [col > 0 && at - 1, col < w - 1 && at + 1, row > 0 && at - w, row < h - 1 && at + w]) {
+        if (next === false || colours[next] !== colour) continue;
+        colours[next] = null;
+        stack.push(next);
+      }
+    }
+    const [bw, bh] = [b.x1 - b.x0, b.y1 - b.y0];
+    const round = Math.min(bw, bh) > 14 * unit && Math.max(bw, bh) < 28 * unit && Math.abs(bw - bh) < 5 * unit && b.n > bw * bh * 0.65 && b.n < bw * bh * 0.92;
+    if (round) found.push({ x: x0 + (b.x0 + b.x1) / 2, y: y0 + b.y1 });
+  }
+  return found.filter((a) => !found.some((b) => b.y > a.y && Math.abs(a.x - b.x) < 5 * unit)).sort((a, b) => b.x - a.x);
+}
 
 /**
  * The lit lamps in the column above the signal's name: 'green', 'double', 'yellow', 'red' or null.

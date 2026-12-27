@@ -4,7 +4,7 @@ import { Rooms } from '../server/rooms.js';
 import { CabTracker } from '../shared/cab.js';
 import { findConflicts } from '../shared/conflicts.js';
 import { departWarnings } from '../shared/depart.js';
-import { braking, DriveTracker, parseDistance, parseNamedSignal, parseSignal, signalLetters, dangerText, showDistance, signalAspect, signalPlace } from '../shared/drive.js';
+import { braking, DriveTracker, findLamps, parseDistance, parseNamedSignal, parseSignal, signalLetters, dangerText, showDistance, signalAspect, signalPlace } from '../shared/drive.js';
 import { alertText } from '../shared/time.js';
 
 const word = (text, x0, y0, x1, y1) => ({ text, conf: 90, x0, y0, x1, y1 });
@@ -219,4 +219,24 @@ test('lamps left of the name, with two small lights beside them', () => {
   assert.equal(draw([[60, 82, 10, red]]), 'red', 'in the middle as before');
   assert.equal(draw([], (x) => (x < 45 ? red : null)), null, 'something red behind it');
   assert.equal(draw([[67, 76, 7, white], [85, 96, 7, white]]), null);
+});
+
+test('finds round lit lamps right of the panel', () => {
+  const [width, height] = [400, 170];
+  const find = (...shapes) => {
+    const px = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) px.set([...(shapes.find((s) => s.in(x, y))?.c ?? [40, 40, 50]), 255], (y * width + x) * 4);
+    return findLamps(px, width, height, { x: 10, bottom: 150 }, 1);
+  };
+  const disc = (cx, cy, r, c) => ({ c, in: (x, y) => Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= r });
+  const [red, yellow] = [[193, 87, 109], [255, 253, 170]];
+  assert.deepEqual(find(disc(340, 85, 11, red)), [{ x: 340, y: 96 }]);
+  assert.deepEqual(find(disc(340, 40, 10, yellow), disc(340, 87, 10, yellow)), [{ x: 340, y: 97 }], 'the lower one');
+  assert.deepEqual(find({ c: red, in: (x, y) => x > 330 && x < 352 && y > 70 && y < 92 }), [], 'a square button');
+  assert.deepEqual(find(disc(340, 85, 28, yellow), disc(240, 85, 4, red), disc(80, 85, 11, red)), [], 'too large, too small, on the panel');
+});
+
+test('a name that lost its last digit to a bracket is not taken as it is', () => {
+  const at = (text) => parseNamedSignal([word(text, 1925, 1079, 1959, 1088)], () => 'red');
+  assert.deepEqual([at('LTO3]').name, at('LTO3]').letters, at('LTa31').letters, at('LTO31').name], [undefined, 'LT', 'LT', 'LT031']);
 });

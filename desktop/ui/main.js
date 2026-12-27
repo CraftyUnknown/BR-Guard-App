@@ -6,7 +6,7 @@ import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
 import { findAcceptButton, findRejectButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
-import { DriveTracker, driveAreas, parseDistance, parseNamedSignal, parseSignal, signalAspect, signalCorner, signalLetters, signalPlace, signalStep } from '../../shared/drive.js';
+import { DriveTracker, driveAreas, findLamps, parseDistance, parseNamedSignal, parseSignal, signalAspect, signalCorner, signalLetters, signalPlace, signalStep } from '../../shared/drive.js';
 import { DEPOTS, STATIONS } from '../../shared/network.js';
 import { noteTariffs, tariffsNow } from '../../shared/tariffs.js';
 import { describeDelay, formatTime, gameToday, zoneShift } from '../../shared/time.js';
@@ -388,6 +388,9 @@ let signalAt = null; // where the signal's name was found last
 let signalMissed = 0;
 let signalSpot = null; // the same, but kept as long as lamps are lit there
 let signalLook = 0;
+const CLOSE = [['grey', 6], ['grey', 2.5], ['light', 6], ['min', 2.5]];
+let closeWay = null; // which of these read the last signal
+let closeLook = 0;
 let nextStop = null; // the station the train is to stop at, while under way
 let drive = null;
 let driveSent = { key: null, at: 0 };
@@ -427,6 +430,23 @@ async function followDrive() {
       const name = await readSignalName(canvas, { x: at.x, y: at.y + at.h / 2 }, unit, at.letters);
       return name ? { name, distance: null, x: at.x, y: at.y, h: at.h } : null;
     };
+    // Dim letters are only legible from close up: below the lit lamps, which are easy to see.
+    const belowLamps = async () => {
+      for (const lamp of findLamps(pixels, width, height, anchor, unit).slice(0, 2)) {
+        const area = { x0: Math.max(0, Math.round(lamp.x - 34 * unit)), y0: Math.round(lamp.y + 3 * unit), x1: Math.min(width, Math.round(lamp.x + 56 * unit)), y1: Math.min(height, Math.round(lamp.y + 98 * unit)) };
+        if (area.y1 - area.y0 < 12) continue;
+        // The way that worked last, and the others in turn
+        const ways = [...new Set([closeWay, closeLook++ % CLOSE.length, closeLook++ % CLOSE.length])].filter((i) => i !== null).slice(0, 2);
+        const looks = await Promise.all(ways.map((i) => frame.ocr(area, ((area.x1 - area.x0) * CLOSE[i][1]) / unit, CLOSE[i][0])));
+        for (const [n, words] of looks.entries()) {
+          const name = parseSignal(words) ?? await spell(words, signalPlace(words)) ?? await named(words);
+          if (!name) continue;
+          closeWay = ways[n];
+          return name;
+        }
+      }
+      return null;
+    };
     let found = null;
     let place = null; // a signal whose name was not legible
     const around = signalAt !== null;
@@ -451,6 +471,7 @@ async function followDrive() {
         found = parseSignal(words) ?? (at ? await spell(words, at) ?? await closer(at) : await named(words));
       }
     }
+    found ??= await belowLamps();
     if (!found) {
       signalMissed = around ? signalMissed + 1 : 0;
       if (signalMissed > 3) signalAt = null;
