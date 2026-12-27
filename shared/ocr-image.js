@@ -1,3 +1,5 @@
+import { sideBySide } from './text.js';
+
 /**
  * One grey value per pixel. 'grey' suits dark text on light cards; 'min' (darkest channel)
  * turns blue/orange fourthcards dark so their white text stands out.
@@ -33,7 +35,7 @@ export function mergePasses(passes) {
     const clash = kept.some((k) => {
       const ix = Math.min(k.x1, w.x1) - Math.max(k.x0, w.x0);
       const iy = Math.min(k.y1, w.y1) - Math.max(k.y0, w.y0);
-      return ix > 0 && iy > 0 && ix * iy > 0.3 * Math.min(area, (k.x1 - k.x0) * (k.y1 - k.y0));
+      return ix > 0 && iy > 0 && ix * iy > 0.3 * Math.min(area, (k.x1 - k.x0) * (k.y1 - k.y0)) && !sideBySide(k, w);
     });
     if (!clash) kept.push(w);
   }

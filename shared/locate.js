@@ -14,7 +14,7 @@ export function locateCards(rgba, width, height) {
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) histogram[Math.max(rgba[at(x, y)], rgba[at(x, y) + 1], rgba[at(x, y) + 2])]++;
   let top = 255;
   for (let seen = 0; top > 0 && (seen += histogram[top]) < w * h * 0.01; ) top--;
-  const cut = Math.max(110, top * 0.74);
+  const cut = Math.max(80, top * 0.74);
 
   const mask = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {

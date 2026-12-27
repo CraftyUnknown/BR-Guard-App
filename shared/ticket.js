@@ -30,8 +30,9 @@ export function findDate(text) {
   // One of the two slashes is easily lost: "2712/2026"
   let m = /(\d{2})\s?\/\s?(\d{2})\s?\/\s?(\d{4})/.exec(text) ?? /(?<!\d)(\d{2})(?:(\d{2})\s?\/|\s?\/\s?(\d{2}))\s?(\d{4})(?!\d)/.exec(text)?.filter((v) => v !== undefined);
   if (m) return { iso: isoDate(+m[3], +m[2], +m[1]), style: 'slash' };
-  m = /(?<!\d)(\d{2})[\s\-.]*([A-Za-z0]{3})[\s\-.]*(2\s?[0Oo]\s?\d\s?\d|\d{4}|\d{2})(?!\d)/.exec(text);
+  m = /(?<![\dA-Za-z])([\dOoIlL|]{2}(?=[\s\-.]*[A-Za-z]{3}[\s\-.]*\d)|\d{2})[\s\-.]*([A-Za-z0]{3})[\s\-.]*(2\s?[0Oo]\s?\d\s?\d|\d{4}|\d{2})(?!\d)/.exec(text);
   if (!m) return null;
+  m[1] = m[1].replace(/[IlL|]/g, '1').replace(/O/gi, '0');
   m[3] = m[3].replace(/\s/g, '').replace(/O/gi, '0');
   const written = m[2].toUpperCase().replace(/0/g, 'O');
   let month = MONTHS.indexOf(written) + 1;
@@ -83,6 +84,19 @@ const inOrder = (code, name) => {
   return i === code.length;
 };
 
+/** How many pixels the lines of a smartcard's details fall per pixel to the right, by the left edge of its labels; 0 if unknown. */
+function tiltOf(words) {
+  const labels = ['From', 'To', 'Travel', 'Class', 'Fourthcard'].flatMap((l) => {
+    const all = words.filter((w) => w.text.replace(/\W/g, '').toLowerCase() === l.toLowerCase());
+    return all.length === 1 ? [all[0]] : [];
+  }).sort((a, b) => a.y0 - b.y0);
+  if (labels.length < 3) return 0;
+  const slopes = [];
+  for (const [i, a] of labels.entries()) for (const b of labels.slice(i + 1)) if (b.y0 - a.y0 > (a.y1 - a.y0) * 1.5) slopes.push((a.x0 - b.x0) / (b.y0 - a.y0));
+  const slope = slopes.sort((a, b) => a - b)[slopes.length >> 1] ?? 0;
+  return Math.abs(slope) < 0.3 ? slope : 0;
+}
+
 /**
  * Finds ticket, fourthcard and info-panel fields in OCR words.
  * colourOf(box) may return 'green' or 'red' so the panel's allowed tariffs can be told apart.
@@ -104,9 +118,12 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
     if (seg) mark(key, seg);
   };
   const station = (text) => bestMatch(text, names, 0.72) ?? text.replace(/[^A-Za-z'&\- ]/g, '').trim();
+  // Held at an angle, the lines rise or fall towards their values: the labels' left edge tells by how much.
+  const slope = tiltOf(words);
+  const level = (a, b) => Math.abs(b.cy - a.cy - slope * ((b.x0 + b.x1 - a.x0 - a.x1) / 2));
   const rightOf = (label) =>
     segs
-      .filter((s) => s !== label && s.x0 >= label.x1 - label.h * 0.3 && Math.abs(s.cy - label.cy) < label.h * 0.7)
+      .filter((s) => s !== label && s.x0 >= label.x1 - label.h * 0.3 && level(label, s) < label.h * 0.7)
       .sort((a, b) => a.x0 - b.x0)
       .find((s) => s.x0 - label.x1 < label.h * 12);
   const below = (label, maxLines = 2) =>
@@ -137,6 +154,15 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
     if (type && fields.tariff === undefined) Object.assign(fields, { tariff: type.tariff, trip: type.trip });
     // Its own box, so that just this part can be pointed at.
     if (type?.first) set('class', 'First', { ...s, ...words.find((w) => /^\W*[1Il|][s5]t\W*$/i.test(w.text) && w.x0 >= s.x0 - 1 && w.x1 <= s.x1 + 1 && w.y0 >= s.y0 - 1 && w.y1 <= s.y1 + 1), conf: s.conf });
+  }
+
+  // "Off-Peak" that begins further right than what is above it lost its "Super".
+  const typeBox = boxes.find((b) => b.key === 'type');
+  const start = typeLabel ?? (fields.kind === 'smartcard' && segs.filter((s) => /^\W*(From|To|Class|Travel Date)\W*$/i.test(s.text)).map(rightOf).find(Boolean));
+  if (fields.tariff === 'offpeak' && typeBox && start) {
+    const h = typeBox.y1 - typeBox.y0;
+    const edge = start.x0 - slope * ((typeBox.y0 + typeBox.y1) / 2 - start.cy);
+    if (typeBox.x0 - edge > h * 1.5 && typeBox.x0 - edge < h * 6) Object.assign(fields, { tariff: 'superoffpeak', type: `Super ${fields.type}` });
   }
 
   // The outward half of a paper return is for its day of travel only.
@@ -191,7 +217,7 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
     const onCard = title && s.cy > title.cy && s.y0 - title.y1 < (title.x1 - title.x0) * 1.2 && s.x0 > title.x0 - title.h * 6 && s.x1 < title.x1 + title.h * 6;
     if (d.style === 'slash') {
       if (label === 'until' && !upTo) set('until', d.iso, s);
-      else if (travelRow && Math.abs(travelRow.cy - s.cy) < s.h * 0.7 && s.x1 > travelRow.x0 && s.x0 - travelRow.x1 < s.h * 12) set('date', d.iso, s);
+      else if (travelRow && level(travelRow, s) < s.h * 0.7 && s.x1 > travelRow.x0 && s.x0 - travelRow.x1 < s.h * 12) set('date', d.iso, s);
       else if (upTo && s.cy >= upTo.cy - upTo.h * 0.3 && s.y0 - upTo.y1 < s.h * 2) panel.returnsUntil ??= d.iso;
       else if (panelSeen) panel.today ??= d.iso;
     } else if (d.style === 'card' || onCard) {

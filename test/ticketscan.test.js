@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mergePasses } from '../shared/ocr-image.js';
 import { chooseClick, cleanCard, withPhone } from '../shared/auto.js';
 import { noteTariffs, tariffsAt, tariffsNow } from '../shared/tariffs.js';
 import { findDate, parseTicket, TicketTracker, validateTicket } from '../shared/ticket.js';
@@ -260,4 +261,32 @@ test('dates with a letter misread', () => {
   for (const text of ['27 Dec 2026', '27 OEC 2026', '27 DFC 2026', '27 DEC 2O26', '27 DEC 20 26', '27DEC2026']) assert.equal(read(text), '2026-12-27', text);
   assert.equal(read('27 JUM 2026'), undefined, 'June or July');
   assert.equal(read('27-DEC-26'), '2026-12-27');
+});
+
+test('tilted pictures: words whose boxes overlap, and values beside their labels', () => {
+  // As read from a picture held at an angle: "MAR(96 331,695,416,714)" is conf and box
+  const words = (list) => [...list.matchAll(/(\S+?)\((\d+) (\d+),(\d+),(\d+),(\d+)\)/g)].map(([, text, conf, x0, y0, x1, y1]) => ({ text, conf: +conf, x0: +x0, y0: +y0, x1: +x1, y1: +y1 }));
+  const card = words('NETWORK(93 386,429,520,452) FOURTHCARD(91 528,434,707,458) VALID(95 304,675,362,690) UNTIL(94 369,677,423,692) ISSUED(95 538,683,605,698) 13(78 304,692,329,721) MAR(95 331,695,416,714) 27(96 391,692,419,721) In(84 537,703,558,719) Station(96 566,703,645,723)');
+  for (const read of [card, mergePasses([card]), mergePasses([card, card.map((w) => ({ ...w, conf: w.conf - 3 }))])]) {
+    const { card: name, cardUntil } = parseTicket(read).fields;
+    assert.deepEqual([name, cardUntil], ['Network', '2027-03-13']);
+  }
+  const line = ['Worham', 'Marblethorpe', 'Bawtry Road'].map((name) => ({ name }));
+  const popup = 'Ticket(84 633,728,697,746) Details(88 705,732,780,752) From(95 480,745,530,762) Worham(91 614,755,697,774) To(96 478,773,500,788) Bawtry(92 612,783,682,804) Road(94 689,788,737,804) Travel(96 476,801,533,818) Date(96 540,806,585,822) 2712/2026(58 609,810,711,831) Ticket(96 474,826,532,850) Type(96 539,828,585,855) Super(96 608,839,665,858) Off-Peak(81 670,843,755,862) Return(96 762,849,828,867) Class(94 472,857,522,874) First(96 606,866,649,882) -(74 604,900,611,904) Fourthcard(88 470,884,579,906)';
+  const wanted = ['Super Off-Peak Return', 'superoffpeak', 'Worham', 'Bawtry Road', '2026-12-27', 'First', null];
+  const get = (list) => { const { fields: f } = parseTicket(words(list), line); return [f.type, f.tariff, f.from, f.to, f.date, f.class, f.discount]; };
+  assert.deepEqual(get(popup), wanted);
+  assert.deepEqual(get(popup.replace('Super(96 608,839,665,858) ', '')), wanted, 'its first word was not legible');
+  // Twice that angle, either way: every value still belongs to its own label.
+  for (const turn of [-0.16, -0.08, 0.08]) {
+    const turned = words(popup).map((w) => { const [dx, dy] = [-turn * (w.y0 - 745), turn * (w.x0 - 480)]; return { ...w, x0: w.x0 + dx, x1: w.x1 + dx, y0: w.y0 + dy, y1: w.y1 + dy }; });
+    const { fields: f } = parseTicket(turned, line);
+    assert.deepEqual([f.from, f.to, f.date, f.class], ['Worham', 'Bawtry Road', '2026-12-27', 'First'], `turned by ${turn}`);
+  }
+});
+
+test('an "Off-Peak" that stands where it should is not made "Super Off-Peak"', () => {
+  const w = (text, x0, y0, x1) => ({ text, conf: 95, x0, y0, x1, y1: y0 + 14 });
+  const { fields } = parseTicket([w('From', 0, 0, 40), w('Worham', 100, 0, 160), w('To', 0, 25, 20), w('Leaton', 100, 25, 150), w('Travel Date', 0, 50, 80), w('27/12/2026', 100, 50, 170), w('Ticket Type', 0, 75, 80), w('Off-Peak', 100, 75, 165), w('Return', 170, 75, 220), w('Class', 0, 100, 40), w('Standard', 100, 100, 165)]);
+  assert.deepEqual([fields.type, fields.tariff], ['Off-Peak Return', 'offpeak']);
 });
