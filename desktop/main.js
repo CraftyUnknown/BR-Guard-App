@@ -1,7 +1,8 @@
-import { BrowserWindow, app, desktopCapturer, globalShortcut, ipcMain, net, protocol, screen } from 'electron';
+import { BrowserWindow, app, desktopCapturer, globalShortcut, ipcMain, net, protocol, screen, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SignalKeys } from './build/signal.js';
+import { followUpdates } from './updates.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const UI = path.join(HERE, 'build');
@@ -133,49 +134,61 @@ handle('listen', async (on) => {
 });
 
 /**
- * The overlay: a small window above the game that lets every click through. state holds what it
- * shows and where; null closes it.
+ * A small window above the game that lets every click through. state holds what its page shows and
+ * on which screen; null closes it. place(area, state) says where it goes.
  */
-let overlay = null;
-let overlayState = null;
-const OVERLAY = { width: 380, height: 190 };
+function floating(channel, page, { width, height }, place) {
+  let box = null;
+  let last = null;
+  handle(channel, (state) => {
+    last = state;
+    if (!state) {
+      box?.destroy();
+      box = null;
+      return;
+    }
+    const at = { width, height, ...place(findDisplay(state.screen).workArea, state) };
+    if (!box) {
+      box = new BrowserWindow({
+        ...at, frame: false, transparent: true, resizable: false, movable: false, focusable: false, skipTaskbar: true, hasShadow: false, show: false,
+        webPreferences: { preload: path.join(HERE, 'overlay-preload.cjs'), backgroundThrottling: false },
+      });
+      box.setAlwaysOnTop(true, 'screen-saver'); // above borderless full screen
+      box.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      box.setIgnoreMouseEvents(true);
+      box.setContentProtection(true); // not part of the pictures this app reads
+      const made = box;
+      made.webContents.once('did-finish-load', () => {
+        if (made.isDestroyed()) return;
+        made.webContents.send('state', last);
+        made.showInactive();
+      });
+      made.loadURL(`app://ui/${page}`);
+      return;
+    }
+    const now = box.getBounds();
+    if (now.x !== at.x || now.y !== at.y) box.setBounds(at);
+    box.webContents.send('state', state);
+  });
+}
+
+const OVERLAY = { width: 380, height: 300 };
 const CORNERS = ['top-left', 'top', 'top-right', 'bottom-left'];
-handle('overlay', (state) => {
-  overlayState = state;
-  if (!state) {
-    overlay?.destroy();
-    overlay = null;
-    return;
-  }
-  const { workArea: area } = findDisplay(state.screen);
+floating('overlay', 'overlay.html', OVERLAY, (area, state) => {
   const corner = CORNERS.includes(state.corner) ? state.corner : 'top';
-  const place = {
-    ...OVERLAY,
+  return {
     x: Math.round(corner.endsWith('left') ? area.x : corner.endsWith('right') ? area.x + area.width - OVERLAY.width : area.x + (area.width - OVERLAY.width) / 2),
     y: Math.round(corner.startsWith('top') ? area.y : area.y + area.height - OVERLAY.height),
   };
-  if (!overlay) {
-    overlay = new BrowserWindow({
-      ...place, frame: false, transparent: true, resizable: false, movable: false, focusable: false, skipTaskbar: true, hasShadow: false, show: false,
-      webPreferences: { preload: path.join(HERE, 'overlay-preload.cjs'), backgroundThrottling: false },
-    });
-    overlay.setAlwaysOnTop(true, 'screen-saver'); // above borderless full screen
-    overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    overlay.setIgnoreMouseEvents(true);
-    overlay.setContentProtection(true); // not part of the pictures this app reads
-    const made = overlay;
-    overlay.webContents.once('did-finish-load', () => {
-      if (made.isDestroyed()) return;
-      made.webContents.send('state', overlayState);
-      made.showInactive();
-    });
-    overlay.loadURL('app://ui/overlay.html');
-    return;
-  }
-  const at = overlay.getBounds();
-  if (at.x !== place.x || at.y !== place.y) overlay.setBounds(place);
-  overlay.webContents.send('state', state);
 });
+// Below the place of the other overlay, and well above the driver's controls.
+const DANGER = { width: 820, height: 110 };
+floating('danger', 'danger.html', DANGER, (area) => ({ x: Math.round(area.x + (area.width - DANGER.width) / 2), y: Math.round(area.y + Math.max(OVERLAY.height, area.height * 0.2)) }));
+
+let update = null;
+let updates = null;
+handle('update', () => update);
+handle('install-update', () => (update?.state === 'ready' ? updates.restart() : shell.openExternal(updates.page)));
 
 app.whenReady().then(() => {
   protocol.handle('app', (request) => {
@@ -199,6 +212,10 @@ app.whenReady().then(() => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadURL('app://ui/index.html');
+  updates = followUpdates((found) => {
+    update = found;
+    if (!win.isDestroyed()) win.webContents.send('update', found);
+  });
   globalShortcut.register('F8', () => {
     armed = false;
     win?.webContents.send('stop');

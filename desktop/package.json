@@ -16,6 +16,7 @@
     "appId": "at.brguard.desktop",
     "files": [
       "main.js",
+      "updates.js",
       "preload.cjs",
       "overlay-preload.cjs",
       "build/**"
@@ -35,7 +36,8 @@
       "icon": "icon.png"
     },
     "nsis": {
-      "artifactName": "BR-Guard-Desktop-Setup.${ext}"
+      "artifactName": "BR-Guard-Desktop-Setup.${ext}",
+      "differentialPackage": false
     },
     "portable": {
       "artifactName": "BR-Guard-Desktop-Portable.${ext}"
@@ -54,13 +56,19 @@
       ],
       "icon": "icon.png",
       "artifactName": "BR-Guard-Desktop.${ext}"
+    },
+    "publish": {
+      "provider": "generic",
+      "url": "https://github.com/CraftyUnknown/BR-Guard-App/releases/latest/download"
     }
   },
   "dependencies": {
     "@nut-tree-fork/nut-js": "^4.2.6",
+    "electron-updater": "^6.8.11",
     "uiohook-napi": "^1.5.5"
   },
   "devDependencies": {
+    "@fontsource/montserrat": "^6.0.1",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
   }

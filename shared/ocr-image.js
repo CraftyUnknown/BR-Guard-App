@@ -8,7 +8,8 @@ export function channelPass(rgba, mode) {
     const r = rgba[i];
     const g = rgba[i + 1];
     const b = rgba[i + 2];
-    out[p] = mode === 'min' ? Math.min(r, g, b) : 0.3 * r + 0.59 * g + 0.11 * b;
+    // 'red' keeps only red letters, such as the speed limit
+    out[p] = mode === 'red' ? 255 - Math.max(0, r - Math.max(g, b) - 12) * 5 : mode === 'min' ? Math.min(r, g, b) : 0.3 * r + 0.59 * g + 0.11 * b;
   }
   return out;
 }

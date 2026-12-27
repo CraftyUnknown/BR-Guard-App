@@ -1,10 +1,14 @@
 import { isBehind } from '../../shared/calls.js';
+import { departWarnings } from '../../shared/depart.js';
+import { ASPECTS } from '../../shared/drive.js';
 import { alertText, describeDelay, describePast, formatTime, parseTime, ukMinutes, untilStop, zoneShift } from '../../shared/time.js';
 import { REPLIES } from './alerts.js';
-import { h, openDialog, toast } from './dom.js';
+import { h, openDialog, store, toast } from './dom.js';
 import { openLinkDialog } from './link.js';
 import { serverAddress } from './net.js';
 import { showRoomCode } from './qr.js';
+import { openReport } from './report.js';
+import { openTrainScreen } from './stationboard.js';
 import { openScanner } from './scanner.js';
 import { openSell } from './sell.js';
 import { openShift, recordTicket } from './shift.js';
@@ -12,7 +16,7 @@ import { openShift, recordTicket } from './shift.js';
 let showPassed = false;
 let currentRoom = null;
 
-export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, onQueue, onSettings, onLeave, notice }) {
+export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, onQueue, onSettings, onLeave, notice, drive }) {
   const { stops, next } = room;
   const shift = zoneShift(room.clockOffset);
   const show = (minutes) => formatTime(minutes + shift);
@@ -38,7 +42,7 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
           h(`span${s.delay ? '.old' : ''}`, {}, s.delay ? null : until, show(s.time)),
         ),
         h('span.dot', { 'aria-hidden': 'true' }),
-        h('span.name', {}, h('span', {}, s.name, s.platform ? ' ' : null, s.platform ? h('span.platform', { 'aria-label': `Platform ${s.platform}` }, `P${s.platform}`) : null), Number.isInteger(s.arrival) ? h('small.arrives', {}, `${passed ? 'Arrived' : 'Arrives'} ${show(s.arrival + (passed ? s.arrived ?? s.delay : s.delay))}`) : null, passed && describePast(s) && !s.pass ? h('small.went', {}, describePast(s)) : null, s.pass ? h('small', {}, 'Passes without stopping') : null, i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
+        h('span.name', {}, h('span', {}, s.name, s.platform ? ' ' : null, s.platformWas ? h('s.platform.was', { 'aria-label': `Changed from platform ${s.platformWas}` }, `P${s.platformWas}`) : null, s.platformWas ? ' ' : null, s.platform ? h(`span.platform${s.platformWas ? '.changed' : ''}`, { 'aria-label': `Platform ${s.platform}` }, `P${s.platform}`) : null), Number.isInteger(s.arrival) ? h('small.arrives', {}, `${passed ? 'Arrived' : 'Arrives'} ${show(s.arrival + (passed ? s.arrived ?? s.delay : s.delay))}`) : null, passed && describePast(s) && !s.pass ? h('small.went', {}, describePast(s)) : null, s.pass ? h('small', {}, 'Passes without stopping') : null, i === next ? h('small', {}, 'Next station') : null, i === stops.length - 1 ? h('small', {}, 'Terminates here') : null),
       ),
     );
   };
@@ -71,8 +75,10 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
       passenger ? (!room.online.guard && !room.online.driver ? h('p.banner', { role: 'status' }, 'Guard and driver are not connected.') : null) :
       !room.online[other] ? h('p.banner', { role: 'status' }, guard ? 'The driver is not connected. Alerts will wait for them.' : `Waiting for the guard. Share room code ${room.code}.`) : null,
     notice,
+    drive,
     h('div.line-tools', {},
       typeof room.doors === 'boolean' ? h(`p.doors${room.doors ? '.open' : ''}`, { role: 'status' }, h('i', { 'aria-hidden': 'true' }, h('b'), h('b')), room.doors ? 'Doors open' : 'Doors closed') : null,
+      room.signal && guard ? h(`p.signal-note${room.signal.aspect === 'red' ? '.red' : ''}`, {}, `Signal ${room.signal.name}: ${ASPECTS[room.signal.aspect] ?? 'ahead'}`) : null,
       passenger ? null : h('label.auto-next', {},
         h('input', { type: 'checkbox', checked: room.autoNext, onchange: (e) => act({ type: 'autoNext', on: e.target.checked }) || (e.target.checked = room.autoNext) }),
         'Skip to next station by time'),
@@ -80,7 +86,7 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
       room.followingCab ? h('span.following', {}, 'Following the driver’s screen') : null,
       behind > 0 ? h('button.quiet.passed-toggle', { onclick: (e) => { showPassed = !showPassed; e.target.closest('.room').querySelector('.line').classList.toggle('show-passed', showPassed); e.target.textContent = passedLabel(behind); } }, passedLabel(behind)) : null,
     ),
-    h(`ol.line${showPassed ? '.show-passed' : ''}`, {}, ...stops.map(row), upcoming ? null : h('li.done', {}, h('p', {}, 'Train terminated'), passenger ? h('p.hint', {}, 'Waiting for the next timetable.') : h('button.primary', { onclick: onNewTimetable }, 'Scan new timetable')), waiting),
+    h(`ol.line${showPassed ? '.show-passed' : ''}`, {}, ...stops.map(row), upcoming ? null : h('li.done', {}, h('p', {}, 'Train terminated'), passenger ? h('p.hint', {}, 'Waiting for the next timetable.') : h('button.primary', { onclick: onNewTimetable }, 'Scan new timetable'), room.report && !passenger ? h('button', { onclick: () => openReport(room.report) }, 'Trip report') : null), waiting),
     role === 'driver' ? h('footer.guard-bar', {},
       lastLine,
       h('div.replies', { role: 'group', 'aria-label': 'Tell the guard' }, ...REPLIES.map((text) => h(`button${lastSent?.kind === 'reply' && lastSent.text === text ? '.chosen' : ''}`, { onclick: () => act({ type: 'reply', text }) && toast(`Guard told: ${text}`) }, text))),
@@ -90,7 +96,7 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
       lastLine,
       h('div.guard-actions', {},
         next === stops.length - 1 ? h('button.primary.depart', { onclick: () => act({ type: 'terminate' }) }, `${upcoming.name} - Train terminated`) :
-        upcoming ? h('button.primary.depart', { onclick: () => act({ type: 'depart', stop: next }) }, `${show(upcoming.time + delay)} ${upcoming.name} - Depart`) : null,
+        upcoming ? h('button.primary.depart', { onclick: () => depart(room, next, act) }, `${show(upcoming.time + delay)} ${upcoming.name} - Depart`) : null,
         h('button', { onclick: () => messageDialog(act) }, 'Message driver'),
         h('button', { onclick: askDispatcher }, 'Message dispatcher'),
         h('button', { onclick: () => openScanner(() => currentRoom, act, recordTicket) }, 'Check tickets'),
@@ -98,6 +104,20 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
       ),
     ) : null,
   );
+}
+
+/** Tells the driver to depart, after a look at what speaks against it. */
+function depart(room, index, act) {
+  const why = departWarnings(room, index, gameMinutes(room), new Date().getSeconds());
+  const go = () => act({ type: 'depart', stop: index });
+  if (!why.length) return go();
+  openDialog((close) => [
+    h('h2', {}, 'Not ready to depart?'),
+    h('div.warning', {}, ...why.map((w) => h('p', {}, w))),
+    h('div.stack', {},
+      h('button.primary', { onclick: close }, 'Wait'),
+      h('button', { onclick: () => { close(); go(); } }, 'Depart anyway')),
+  ], 'sheet');
 }
 
 let ended = null; // the open popup
@@ -118,6 +138,7 @@ export function askForTimetable({ room, role, onNewTimetable }) {
     h('p', {}, 'Scan the timetable of your next train. It is then updated for everyone in the room.'),
     h('div.stack', {},
       h('button.primary', { onclick: () => { close(); onNewTimetable(); } }, 'Scan new timetable'),
+      room.report ? h('button', { onclick: () => openReport(room.report) }, 'Trip report') : null,
       h('button.quiet', { onclick: close }, 'Not now')),
   ], 'sheet');
   ended.addEventListener('close', () => {
@@ -139,6 +160,9 @@ function menu({ room, role, act, onSettings, onQueue }) {
       h('div.menu', {},
         crew ? item('Your shift', guard ? 'Statistics and ticket history' : 'Trains, stations and punctuality', () => openShift(guard)) : null,
         crew && !room.terminated ? item('Next timetable', room.queue.length ? `${room.queue.length} waiting. Add another` : 'Scan it now; it starts when this train terminates', onQueue) : null,
+        item('Passenger information', 'The screen inside the train', () => openTrainScreen(() => currentRoom)),
+        crew && room.report ? item('Trip report', `${room.report.from} to ${room.report.to}`, () => openReport(room.report)) : null,
+        crew ? h('label.option.menu-option', {}, h('input', { type: 'checkbox', checked: room.listed, onchange: (e) => { act({ type: 'listed', on: e.target.checked }) ? store.set('listed', e.target.checked) : (e.target.checked = room.listed); } }), h('strong', {}, 'Show on departure boards'), h('span', {}, 'Times and platforms, for anyone')) : null,
         item('Room code', 'Show the QR code or share a link', () => showRoomCode(room.code, share)),
         crew ? item(computer.linked ? computerLabel(computer) : 'Link PC', guard ? 'Checks tickets and signals the driver' : 'Reads your game screen, shows an overlay', () => computerDialog(room, act, guard)) : null,
         item('Settings', crew ? 'Notifications, read aloud and countdown' : 'Read aloud', onSettings)),
@@ -233,7 +257,7 @@ function stationDialog({ index, room, guard, act }) {
       h('div.stack', {},
         h('button.quiet', { type: 'button', onclick: () => act({ type: 'delay', minutes: 0, reset: true, stop: index }) }, 'Reset to on time from here'),
         index === room.stops.length - 1 ? h('button.primary', { type: 'button', onclick: () => { act({ type: 'terminate' }); close(); } }, 'Train has terminated') :
-        guard && !stop.pass ? h('button.primary', { type: 'button', onclick: () => { act({ type: 'depart', stop: index }); close(); } }, 'Send “Depart” to driver') : null,
+        guard && !stop.pass ? h('button.primary', { type: 'button', onclick: () => { close(); depart(currentRoom ?? room, index, act); } }, 'Send “Depart” to driver') : null,
         stop.pass ? null : h('button', { type: 'button', onclick: () => { act({ type: 'next', stop: index }); close(); } }, 'Set as next station'),
         h('button.quiet', { type: 'button', onclick: close }, 'Close'),
       ),

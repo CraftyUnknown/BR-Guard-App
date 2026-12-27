@@ -51,10 +51,6 @@ export function ukMinutes(now = Date.now()) {
   return +h * 60 + +m;
 }
 
-/**
- * True once the clock has gone past a stop's departure minute. More than three hours past is
- * taken as a different day or a wrong clock, not as a departure.
- */
 /** How a station that lies behind the train went; '' if it was on time. */
 export function describePast({ delay = 0, arrived = delay }) {
   const minutes = (n) => (n ? `${Math.abs(n)} min ${n > 0 ? 'late' : 'early'}` : 'on time');
@@ -62,6 +58,10 @@ export function describePast({ delay = 0, arrived = delay }) {
   return `Arrived ${minutes(arrived)}, left ${minutes(delay)}`;
 }
 
+/**
+ * True once the clock has gone past a stop's departure minute. More than three hours past is
+ * taken as a different day or a wrong clock, not as a departure.
+ */
 export function isOver(stop, clock) {
   const past = ((((clock - stop.time - (stop.delay ?? 0) + 720) % 1440) + 1440) % 1440) - 720;
   return past >= 1 && past <= 180;

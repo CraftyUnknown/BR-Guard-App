@@ -124,14 +124,14 @@ export function createMap({ onSelect }) {
   function drawTrains() {
     if (!view) return;
     const taken = [];
-    trainLayer.replaceChildren(...trains.filter((t) => t.at).map(({ room, number, at }) => {
+    trainLayer.replaceChildren(...trains.filter((t) => t.at).map(({ room, number, at, clash }) => {
       // Trains at the same place stand side by side.
       let dx = 0;
       while (taken.some(([x, y]) => Math.hypot(at.x * view.k + dx - x, at.y * view.k - y) < 28)) dx += 30;
       taken.push([at.x * view.k + dx, at.y * view.k]);
       const delay = room.stops[Math.min(room.next, room.stops.length - 1)].delay;
       const late = delay > 0;
-      const g = s('g', { class: `train${late ? ' late' : ''}${room.terminated ? ' ended' : ''}${room.code === chosen ? ' chosen' : ''}`, transform: `translate(${at.x} ${at.y}) scale(${1 / view.k}) translate(${dx} 0)`, 'data-code': room.code },
+      const g = s('g', { class: `train${late ? ' late' : ''}${room.terminated ? ' ended' : ''}${room.code === chosen ? ' chosen' : ''}${clash ? ' clash' : ''}`, transform: `translate(${at.x} ${at.y}) scale(${1 / view.k}) translate(${dx} 0)`, 'data-code': room.code },
         s('circle', { r: 24, class: 'touch' }),
         at.angle === null ? null : s('path', { d: 'M13 -8L24 0L13 8Z', transform: `rotate(${at.angle})`, class: 'nose' }),
         s('circle', { r: 14 }),
@@ -195,7 +195,7 @@ export function createMap({ onSelect }) {
     /** list: [{ room, number }] */
     update(list, now = Date.now()) {
       const first = !trains.some((t) => t.at);
-      trains = list.map(({ room, number }) => ({ room, number, at: trainPosition(room, now) }));
+      trains = list.map(({ room, number, clash }) => ({ room, number, clash, at: trainPosition(room, now) }));
       // Until someone moves the map, the first trains bring it to where they are.
       if (first && trains.some((t) => t.at) && !moved) fit();
       else drawTrains();

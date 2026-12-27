@@ -1,0 +1,183 @@
+import { toSegments } from './text.js';
+
+// What the driver's screen shows besides the panel with the next station: the speed with the
+// limit in red below it, and the next signal with its lamps, name and distance.
+
+const MILES = { mi: 1, mile: 1, miles: 1, km: 0.621371, yd: 1 / 1760, yds: 1 / 1760, yard: 1 / 1760, yards: 1 / 1760, ft: 1 / 5280, feet: 1 / 5280, m: 1 / 1609.34 };
+
+/** "in 1.05 miles" -> 1.05, or null. Without its point a number of miles is a misreading. */
+export function parseDistance(text) {
+  const m = /\bin\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*(miles?|mi|km|yards?|yds?|feet|ft|m)\b/i.exec(String(text));
+  if (!m) return null;
+  const unit = m[2].toLowerCase();
+  if (['mi', 'mile', 'miles', 'km'].includes(unit) && !/[.,]/.test(m[1])) return null;
+  return Number(m[1].replace(',', '.')) * MILES[unit];
+}
+
+/**
+ * Where to look, worked out from the driver's panel: from the middle of its first line to that of
+ * its clock are 107 units, whatever the size of the screen.
+ */
+export function driveAreas({ x, top, bottom }, width, height) {
+  const unit = (bottom - top) / 107;
+  const beside = (x0, y0, x1, y1) => {
+    const a = { x0: Math.max(0, Math.round(x + x0 * unit)), y0: Math.max(0, Math.round(bottom + y0 * unit)), x1: Math.min(width, Math.round(x + x1 * unit)), y1: Math.min(height, Math.round(bottom + y1 * unit)) };
+    return a.x1 - a.x0 > 8 && a.y1 - a.y0 > 4 ? a : null;
+  };
+  return { unit, speed: beside(-211, -29, -163, -5), limit: beside(-211, -7, -163, 15), distance: beside(-8, -12, 150, 12) };
+}
+
+/** The signal's name and distance at the bottom right of the game, which is the corner of the screen or of its window. */
+export const signalCorner = (unit, right, bottom, width, height) => ({ x0: Math.max(0, Math.round(right - 112 * unit)), y0: Math.max(0, Math.round(bottom - 66 * unit)), x1: Math.min(width, Math.round(right)), y1: Math.min(height, Math.round(bottom)) });
+
+/**
+ * The same in a game that does not fill the screen: right of the panel, at the height of its clock,
+ * wherever the window ends. That is wide, so each step looks at one part of it.
+ */
+export function signalStep({ x, bottom }, unit, width, height, step) {
+  const first = Math.round(x + 130 * unit);
+  const parts = Math.max(1, Math.ceil((width - first) / (80 * unit)));
+  const x0 = Math.min(width - 20, Math.round(first + (step % parts) * 80 * unit));
+  return { x0, y0: Math.max(0, Math.round(bottom - 46 * unit)), x1: Math.min(width, Math.round(x0 + 140 * unit)), y1: Math.min(height, Math.round(bottom + 22 * unit)) };
+}
+
+const distances = (segs) => segs.flatMap((s) => {
+  if (!/\d\s*(mi|yds?|ft|km|m)\W*$/i.test(s.text) || /miles/i.test(s.text)) return [];
+  const distance = parseDistance(/\bin\b/i.test(s.text) ? s.text : `in ${s.text}`);
+  return distance === null ? [] : [{ s, distance }];
+});
+
+/** Where the name should be when only the distance below it is legible; looking right there reads better. */
+export function signalPlace(words) {
+  const [found] = distances(toSegments(words));
+  return found ? { x: (found.s.x0 + found.s.x1) / 2, y: found.s.y0 - found.s.h * 1.7 } : null;
+}
+
+/** Finds "in 0.40mi" with the signal's name above it. last: what was found before; if only the name is illegible now and the distance fits, it is still that signal. Returns { name, distance, x, y, h } or null. */
+export function parseSignal(words, last = null) {
+  const segs = toSegments(words);
+  for (const { s, distance } of distances(segs)) {
+    const x = (s.x0 + s.x1) / 2;
+    const above = segs.find((a) => a !== s && a.cy < s.cy && s.cy - a.cy < s.h * 3 && Math.abs((a.x0 + a.x1) / 2 - x) < s.h * 2 && /^[A-Z]{1,4}\s?\d{1,4}[A-Z]?\b/.test(a.text));
+    if (above) return { name: /^[A-Z]{1,4}\s?\d{1,4}[A-Z]?/.exec(above.text)[0].replace(' ', ''), distance, x, y: above.y0, h: s.h };
+    if (last && Math.abs(x - last.x) < s.h * 2 && s.cy > last.y && s.cy - last.y < s.h * 4 && distance <= last.distance && last.distance - distance < 0.15) return { ...last, distance };
+  }
+  return null;
+}
+
+const colourOf = (r, g, b) => {
+  if (r > 190 && g > 180 && b < Math.min(r, g) - 40) return 'yellow';
+  if (g > 150 && g > r + 40 && g > b + 15) return 'green';
+  if (r > 170 && r > g + 60 && r > b + 50) return 'red';
+  return null;
+};
+
+/** The lit lamps in the column above the signal's name: 'green', 'double', 'yellow', 'red' or null. */
+export function signalAspect(px, width, { x, y, unit }) {
+  const lit = [];
+  let run = null;
+  const end = () => {
+    if (run && run.n >= 6 * unit) lit.push(run.colour);
+    run = null;
+  };
+  for (let row = Math.max(0, Math.round(y - 112 * unit)); row < y - 5 * unit; row++) {
+    const count = {};
+    for (let dx = -5; dx <= 5; dx++) {
+      const i = (row * width + Math.round(x + dx * unit)) * 4;
+      const c = colourOf(px[i], px[i + 1], px[i + 2]);
+      if (c) count[c] = (count[c] ?? 0) + 1;
+    }
+    const colour = Object.keys(count).find((c) => count[c] >= 7) ?? null;
+    if (colour !== run?.colour) end();
+    if (colour) run = { colour, n: (run?.n ?? 0) + 1 };
+  }
+  end();
+  if (!lit.length || new Set(lit).size > 1) return null;
+  if (lit[0] === 'yellow') return lit.length === 2 ? 'double' : lit.length === 1 ? 'yellow' : null;
+  return lit.length === 1 ? lit[0] : null;
+}
+
+/** Digits of a number up to 200, or null. */
+export function parseSpeed(words) {
+  const found = words.map((w) => w.text.replace(/\W/g, '')).filter((t) => /^\d{1,3}$/.test(t));
+  const n = found.length === 1 ? Number(found[0]) : NaN;
+  return n <= 200 ? n : null;
+}
+
+const MPS = 0.44704;
+/** How hard the train must brake to stand after that distance, in m/s². Two seconds pass before anyone reacts. */
+export function braking(speed, miles) {
+  const v = speed * MPS;
+  return (v * v) / (2 * Math.max(1, miles * 1609.34 - v * 2));
+}
+
+/** When the hint comes: the braking it leaves room for, in m/s². */
+export const BRAKING = { early: 0.35, normal: 0.5, late: 0.7 };
+
+/** Steadies the readings of the driver's screen, and says when to brake. */
+export class DriveTracker {
+  constructor() {
+    this.seen = {};
+    this.values = { speed: null, limit: null, distance: null, signal: null };
+    this.brake = null;
+  }
+
+  /** A value counts at once if it fits what is known, else when it is read twice. */
+  #take(key, value, fits, same = (a, b) => a === b) {
+    const before = this.seen[key];
+    if (value === null) {
+      this.seen[key] = { value: null, missed: (before?.missed ?? 0) + 1 };
+      if (this.seen[key].missed >= 3) this.values[key] = null;
+      return;
+    }
+    const again = before && before.value !== null && same(before.value, value);
+    this.seen[key] = { value, missed: 0 };
+    if (again || (this.values[key] !== null && fits(this.values[key]))) this.values[key] = value;
+  }
+
+  /**
+   * reading: { speed, limit, distance, signal: { name, distance, aspect } } with null for what was
+   * not legible. stop: the name of the station if the train stops there next.
+   */
+  add({ speed = null, limit = null, distance = null, signal = null }, { stop = null, timing = 'normal', now = Date.now() } = {}) {
+    const passed = Math.min(10, (now - (this.at ?? now)) / 1000);
+    this.at = now;
+    const old = this.values.speed;
+    this.#take('speed', speed, (was) => Math.abs(speed - was) <= 4 + passed * 6, (a, b) => Math.abs(a - b) <= 8);
+    // Distances only shrink, about as fast as the train goes.
+    const moved = (Math.max(old ?? 0, this.values.speed ?? 0, 10) / 3600) * passed;
+    const nearer = (is) => (was) => is <= was + 0.02 && is >= was - moved * 1.6 - 0.03;
+    this.#take('distance', distance, nearer(distance), (a, b) => b <= a + 0.02 && b >= a - moved * 1.6 - 0.03);
+    this.#take('limit', limit, (was) => limit === was);
+    // Lamps that were not legible once or twice are taken as unchanged.
+    const lamps = this.values.signal;
+    this.dark = signal && !signal.aspect ? (this.dark ?? 0) + 1 : 0;
+    if (this.dark && this.dark <= 2 && lamps?.name === signal.name) signal = { ...signal, aspect: lamps.aspect };
+    this.#take('signal', signal, (was) => was.name === signal.name && was.aspect === signal.aspect && nearer(signal.distance)(was.distance), (a, b) => a.name === b.name && a.aspect === b.aspect);
+    return this.#judge(stop, BRAKING[timing] ?? BRAKING.normal);
+  }
+
+  #judge(stop, limit) {
+    const { speed, distance, signal, limit: allowed } = this.values;
+    const targets = [];
+    if (speed !== null && speed >= 8) {
+      if (stop && distance !== null) targets.push({ for: stop, need: braking(speed, distance), distance });
+      if (signal?.aspect === 'red') targets.push({ for: `signal ${signal.name}`, need: braking(speed, signal.distance), distance: signal.distance, red: true });
+    }
+    const worst = targets.sort((a, b) => b.need - a.need)[0];
+    // Once shown it stays until the train is clearly slow enough, instead of flickering.
+    const level = !worst ? 0 : worst.need >= limit * 1.7 ? 2 : worst.need >= limit || (this.brake?.for === worst.for && worst.need >= limit * 0.6) ? 1 : 0;
+    this.brake = level ? { for: worst.for, level } : null;
+    return { speed, limit: allowed, distance, signal, over: speed !== null && allowed !== null && speed > allowed + 1, brake: this.brake };
+  }
+}
+
+export const ASPECTS = { green: 'Green', double: 'Double yellow', yellow: 'Yellow', red: 'Red' };
+/** "0.4 mi", or yards when close. */
+export const showDistance = (miles) => (miles < 0.1 ? `${Math.round((miles * 1760) / 10) * 10} yd` : `${miles.toFixed(miles < 1 ? 2 : 1)} mi`);
+
+/** "Signal FT214 - Danger (0.40 mi.)", counted down with the speed between two readings. */
+export function dangerText({ signal, speed, at }, now = Date.now()) {
+  const left = Math.max(0, signal.distance - ((speed ?? 0) / 3_600_000) * Math.max(0, now - at));
+  return `Signal ${signal.name} - Danger (${left.toFixed(2)} mi.)`;
+}

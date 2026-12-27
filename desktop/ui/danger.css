@@ -1,0 +1,8 @@
+* { box-sizing: border-box; margin: 0; }
+html, body { background: transparent; overflow: hidden; height: 100%; }
+body { display: grid; place-items: center; font: 800 36px/1.1 "Overpass Variable", "Segoe UI", sans-serif; user-select: none; }
+#danger { padding: 18px 34px 13px; border: 4px solid #fff; border-radius: 14px; background: #d3121f; color: #fff; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#danger[hidden] { display: none; }
+#danger.moving { animation: danger 1s steps(1) infinite; }
+@keyframes danger { 50% { background: #fff; color: #d3121f; border-color: #d3121f; } }
+@media (prefers-reduced-motion: reduce) { #danger.moving { animation: none; } }

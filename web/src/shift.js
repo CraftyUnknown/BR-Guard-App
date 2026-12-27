@@ -11,6 +11,8 @@ const save = () => store.set('shift', shift);
 export function recordTicket(ticket, options) {
   addTicket(shift, ticket, options);
   save();
+  // The room counts results for the trip report. A ticket judged again keeps its number.
+  dispatchEvent(new CustomEvent('ticket-recorded', { detail: { id: shift.tickets[0].at, status: shift.tickets[0].status } }));
 }
 export function recordProgress(before, room) {
   if (followRoom(shift, before, room)) save();

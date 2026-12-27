@@ -1,3 +1,4 @@
+import { parseDistance } from './drive.js';
 import { bestMatch, letters, similarity, toSegments } from './text.js';
 import { findStation } from './network.js';
 import { arrivalBefore, parseTime } from './time.js';
@@ -110,12 +111,17 @@ export function parseCab(words, stops, known = []) {
     platforms,
     standing,
     ends: main.ends,
+    // The distance below is then to the station that is passed
+    passing: !!passes,
     // Stopped at the platform, while the heading is still about arriving
     there: main.kind === 'stop' && !main.then && below.some((s) => /^\W*at\s+platform\b/i.test(s.text)),
     arrival: arrives,
     departure,
     times,
     expected,
+    // The middles of the first and the last line on the left edge: the measure for everything around the panel
+    anchor: clockSeg && !main.then ? { x: main.label.x0, top: main.label.cy, bottom: clockSeg.cy } : null,
+    distance: below.map((s) => parseDistance(s.text)).find((d) => d !== null) ?? null,
     clock: clockSeg ? parseTime(CLOCK.exec(clockSeg.text).slice(1).join(':').replace(/\s/, '')) : null,
     box: {
       x0: Math.min(...near.map((s) => s.x0)), y0: Math.min(top, ...near.map((s) => s.y0)),
@@ -179,6 +185,17 @@ export class CabTracker {
     this.platform = null;
     this.expected = { station: null, standing: false, time: null, missed: 0 };
     this.reported = { station: null, delay: 0 };
+    this.tracks = new Map();
+  }
+
+  /** Platforms that were read twice in a row, so that one misread digit does not announce a change. */
+  #platforms(read) {
+    const sure = {};
+    for (const [name, platform] of Object.entries(read)) {
+      if (this.tracks.get(name) === platform) sure[name] = platform;
+      this.tracks.set(name, platform);
+    }
+    return sure;
   }
 
   /** Returns the station to add to the timetable once three readings agree on its time. */
@@ -193,6 +210,7 @@ export class CabTracker {
 
   /** Returns { station, delay, standing, platforms, arrival, departure, clock } or null while still unsure. */
   add(cab, stops) {
+    const platforms = this.#platforms(cab?.platforms ?? {});
     // The clock moves the times of the whole room, so one misread digit must not get through.
     const previous = this.clock;
     this.clock = cab?.clock ?? null;
@@ -222,6 +240,6 @@ export class CabTracker {
     this.key = key;
     if (this.count < (this.expected.time === null ? 3 : 2)) return null;
     this.reported = { station: cab.station, delay };
-    return { station: cab.station, delay, standing: cab.standing, platforms: cab.platforms, arrival: sameArrival ? arrivalBefore(cab.arrival, time) : null, departure, clock: steady ? cab.clock : null };
+    return { station: cab.station, delay, standing: cab.standing, platforms, arrival: sameArrival ? arrivalBefore(cab.arrival, time) : null, departure, clock: steady ? cab.clock : null };
   }
 }

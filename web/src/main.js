@@ -1,6 +1,12 @@
 import '@fontsource-variable/overpass';
 import './style.css';
 import { ticketCode } from '../../shared/sold.js';
+import { openAccount } from './account.js';
+import { signedIn } from './api.js';
+import { dangerView, driveView } from './drive.js';
+import { followUpdates, updateNotice } from './update.js';
+import { openPlanner } from './planner.js';
+import { openStationBoard } from './stationboard.js';
 import { alertText, formatTime, zoneShift } from '../../shared/time.js';
 import { chime, isPopup, showAlerts, unlockSound } from './alerts.js';
 import { openDesk } from './desk.js';
@@ -27,9 +33,39 @@ let wakeLock = null;
 let linkOnJoin = new URLSearchParams(location.search).get('link');
 
 let desk = null;
+let page = null; // account, planner or departure board
 const crew = () => role === 'guard' || role === 'driver';
 
 const show = (el) => app.replaceChildren(el);
+
+// Kept outside the room's own screen, which is drawn anew with every change.
+const driveBox = h('div.drive-box');
+let driveTimer;
+let braking = 0;
+const dangerBox = h('div.danger', { role: 'alert', hidden: true });
+document.body.append(dangerBox);
+let driving = null;
+let dangerFor = null;
+setInterval(() => dangerView(dangerBox, driving), 200);
+function showDrive(drive) {
+  clearTimeout(driveTimer);
+  driving = drive && { ...drive, at: Date.now() };
+  const red = dangerView(dangerBox, driving) ? drive.signal.name : null;
+  if (red && red !== dangerFor) {
+    chime('alert');
+    speak(`Danger. Signal ${red} is red`);
+  }
+  dangerFor = red;
+  driveBox.replaceChildren(...[driveView(drive)].filter(Boolean));
+  const level = drive?.brake?.level ?? 0;
+  if (level > braking) {
+    chime('soon');
+    speak(level === 2 ? `Brake now for ${drive.brake.for}` : `Start braking for ${drive.brake.for}`);
+  }
+  braking = level;
+  // Old speeds are worse than none.
+  if (drive) driveTimer = setTimeout(() => showDrive(null), 6000);
+}
 
 const connection = new Connection({
   joined(seat) {
@@ -66,6 +102,7 @@ const connection = new Connection({
     if (screen === 'room') askForTimetable({ room, role, onNewTimetable: newTimetable });
   },
   other(msg) {
+    if (msg.t === 'drive') showDrive(msg.drive);
     if (msg.t === 'desktop-result') toast(`Computer: ${msg.text}`);
     if (msg.t === 'ticket') recordTicket(msg.ticket, { source: 'computer' });
     if (msg.t === 'sold') dispatchEvent(new CustomEvent('ticket-sold', { detail: { ticket: msg.ticket, code: msg.code } }));
@@ -96,6 +133,8 @@ const connection = new Connection({
   },
 });
 
+connection.account = () => signedIn()?.token;
+
 /** Announces a new timetable, station or delay, on screen and aloud. */
 function tellChanges(before, shift) {
   const s = room.stops[room.next];
@@ -109,6 +148,13 @@ function tellChanges(before, shift) {
       if (crew()) notifyHere('Next train', text, 'timetable');
     }
     speak(text);
+  }
+  // The guard gets this as a message; a driver sees it in the game.
+  const moved = before?.version === room.version && room.stops.find((x, i) => i >= room.next && x.platformWas && before.stops[i]?.platform !== x.platform);
+  if (moved) {
+    const text = `Platform change: ${moved.name} now platform ${moved.platform}`;
+    if (role === 'passenger') toast(text, 'info', 10_000);
+    if (role !== 'guard') speak(text);
   }
   if (renewed || !before || before.next !== room.next) {
     if (s) speak(`Next station: ${s.name}${s.platform ? `, platform ${s.platform}` : ''}, at ${time}. ${s.delay ? `${Math.abs(s.delay)} minutes ${s.delay > 0 ? 'late' : 'early'}` : ''}`);
@@ -183,13 +229,14 @@ function act(action) {
   return sent;
 }
 
+addEventListener('ticket-recorded', ({ detail }) => role === 'guard' && connection.act({ type: 'checked', ...detail }));
 addEventListener('room-redraw', () => screen === 'room' && room && drawRoom());
 
 function drawRoom() {
   // Keep the list where the reader left it when an update arrives.
   const top = app.querySelector('.line')?.scrollTop ?? 0;
   const moved = Number(app.querySelector('.room')?.dataset.next) !== room.next;
-  const el = roomScreen({ room, role, online, act, onEdit: edit, onNewTimetable: newTimetable, onQueue: queueTimetable, onSettings: settingsDialog, onLeave: leave, notice: notifyNotice() });
+  const el = roomScreen({ room, role, online, act, onEdit: edit, onNewTimetable: newTimetable, onQueue: queueTimetable, onSettings: settingsDialog, onLeave: leave, notice: notifyNotice(), drive: role === 'driver' ? driveBox : null });
   el.dataset.next = room.next;
   show(el);
   el.querySelector('.line').scrollTop = moved ? 0 : top;
@@ -227,6 +274,7 @@ function edit() {
 }
 
 function leave() {
+  showDrive(null);
   if (crew()) connection.act({ type: 'push', sub: null });
   connection.close();
   home();
@@ -236,6 +284,7 @@ function create() {
   screen = 'setup';
   show(setupScreen({
     heading: 'New room',
+    listable: true,
     submitLabel: `Create room as ${role}`,
     onCancel: home,
     onSubmit(timetable) {
@@ -260,8 +309,43 @@ function dispatch(add) {
   show(desk.el);
 }
 
+/** Account, planner and departure board: pages of their own, without a room. */
+function visit(make) {
+  page?.close();
+  unlockSound();
+  screen = 'page';
+  page = make();
+  show(page.el);
+  scrollTo(0, 0);
+}
+const accountPage = (tab) => visit(() => openAccount({ tab, onLeave: home, onFollow: (c) => { closePage(); role = 'passenger'; join(c, role); } }));
+const boardPage = (station) => visit(() => openStationBoard({ station, onLeave: home }));
+const plannerPage = (code) => visit(() => openPlanner({
+  code, onLeave: home, onSignIn: () => accountPage(),
+  onOpen(seat) { closePage(); role = seat.role; join(seat.code, seat.role, seat.token); },
+  onTimetable({ heading, submitLabel, initial, onDone }) {
+    const { el } = page;
+    show(setupScreen({ heading, submitLabel, initial, onCancel: () => show(el), async onSubmit(t) {
+      const form = document.querySelector('.setup');
+      form.classList.add('sending');
+      try {
+        await onDone(t);
+        show(el);
+      } catch (err) {
+        form.classList.remove('sending');
+        toast(err.message, 'bad', 6000);
+      }
+    } }));
+  },
+}));
+function closePage() {
+  page?.close();
+  page = null;
+}
+
 function home() {
   screen = 'home';
+  closePage();
   desk?.close();
   desk = null;
   keepRunning(null);
@@ -293,6 +377,7 @@ function home() {
   show(h('div.home', {},
     h('header', {}, h('h1', {}, 'BR Guard'), h('p', {}, 'Guard and driver, on the same timetable. A companion for British Railway on Roblox.')),
     serverButton(),
+    updateNotice(),
     linkOnJoin ? h('p.banner.card', { role: 'status' }, 'Join or create your room to link your computer.') : null,
     h('fieldset.roles', {}, h('legend', {}, 'You are the'),
       pick('guard', 'Guard', 'Send departures, set delays and check tickets'),
@@ -303,6 +388,11 @@ function home() {
       joinForm, scanButton, deskButton,
       createButton,
       seat ? h('button.quiet', { onclick: () => join(seat.code, seat.role, seat.token) }, `Return to room ${seat.code} as ${seat.role}`) : null),
+    h('nav.more-pages', { 'aria-label': 'More' },
+      h('button', { onclick: () => boardPage() }, h('strong', {}, 'Departure board'), h('span', {}, 'All listed trains at a station')),
+      h('button', { onclick: () => plannerPage() }, h('strong', {}, 'Shift planner'), h('span', {}, 'Plan trains with your crew')),
+      h('button', { onclick: () => accountPage() }, h('strong', {}, signedIn()?.name ?? 'Account'), h('span', {}, signedIn() ? 'Statistics and friends' : 'Statistics, friends, leaderboard')),
+      signedIn() ? null : h('button', { onclick: () => accountPage('leaders') }, h('strong', {}, 'Leaderboard'), h('span', {}, 'This week and all time'))),
     isApp ? null : downloadSection(),
   ));
 }
@@ -322,5 +412,9 @@ if (scanned) {
   history.replaceState(null, '', location.pathname);
   showScannedTicket(scanned);
 }
+const opened = new URLSearchParams(location.search);
+if (opened.has('shift')) plannerPage(opened.get('shift'));
+else if (opened.has('station')) boardPage(opened.get('station'));
 // A fresh app without an address can do nothing else first.
 if (!serverAddress()) document.querySelector('.server-button').click();
+followUpdates();

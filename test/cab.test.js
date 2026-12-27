@@ -8,7 +8,7 @@ const words = JSON.parse(readFileSync(new URL('./fixtures/cab.json', import.meta
 const stops = [{ name: 'Leaton', time: 1070 }, { name: 'Kenwood Palace', time: 1081 }, { name: 'Belmond Green', time: 1090 }];
 
 test('reads the driver’s panel', () => {
-  const { box, times, ...cab } = parseCab(words, stops);
+  const { box, times, anchor, distance, passing, ...cab } = parseCab(words, stops);
   assert.deepEqual(cab, { station: 'Kenwood Palace', unknown: null, missing: null, platforms: { 'Kenwood Palace': '2' }, standing: false, ends: false, there: true, arrival: 1081, departure: 1082, expected: 1082, clock: 1082 });
   assert.ok(box.x0 > 90 && box.x1 < 910 && box.y0 > 290 && box.y1 < 670);
   assert.equal(parseCab(words, [stops[0]]).unknown, 'Kenwood Palace');
@@ -20,7 +20,7 @@ test('reads the driver’s panel', () => {
 test('finds the panel anywhere on the screen, not the clock in the top bar', () => {
   const screen = JSON.parse(readFileSync(new URL('./fixtures/cab-left.json', import.meta.url)));
   const line = [{ name: 'Hawley', time: 1290 }, { name: 'Fleetwood', time: 1293 }];
-  const { box, times, ...cab } = parseCab(screen, line);
+  const { box, times, anchor, distance, passing, ...cab } = parseCab(screen, line);
   assert.deepEqual(cab, { station: 'Fleetwood', unknown: null, missing: null, platforms: { Fleetwood: '1' }, standing: false, ends: false, there: false, arrival: null, departure: 1293, expected: null, clock: 1291 });
   assert.ok(box.x0 > 340 && box.x1 < 680 && box.y0 > 960 && box.y1 < 1125, JSON.stringify(box));
   assert.ok(times.x0 < 592 && times.x1 > 658 && times.y0 < 1003 && times.y1 > 1105, JSON.stringify(times));
@@ -58,7 +58,7 @@ test('standing at a station: "Depart" is about this one, not the one below it', 
 const depart = JSON.parse(readFileSync(new URL('./fixtures/cab-depart.json', import.meta.url)));
 
 test('reads the panel of a train standing at Mereford', () => {
-  const { box, times, ...cab } = parseCab(depart, [{ name: 'Mereford', time: 1326 }, { name: 'Langstead', time: 1330 }]);
+  const { box, times, anchor, distance, passing, ...cab } = parseCab(depart, [{ name: 'Mereford', time: 1326 }, { name: 'Langstead', time: 1330 }]);
   assert.deepEqual(cab, { station: 'Mereford', unknown: null, missing: null, platforms: { Mereford: '1', Langstead: '1' }, standing: true, ends: false, there: false, arrival: null, departure: 1328, expected: null, clock: 1327 });
 });
 
@@ -85,7 +85,7 @@ const terminate = JSON.parse(readFileSync(new URL('./fixtures/cab-terminate.json
 
 test('reads "Terminate at" for the last station', () => {
   const line = [{ name: 'Belmond Green', time: 1395 }, { name: 'Leaton', time: 1400 }];
-  const { box, times, ...cab } = parseCab(terminate, line);
+  const { box, times, anchor, distance, passing, ...cab } = parseCab(terminate, line);
   assert.deepEqual(cab, { station: 'Leaton', unknown: null, missing: null, platforms: { Leaton: '6' }, standing: false, ends: true, there: true, arrival: null, departure: 1401, expected: null, clock: 1401 });
   const t = new CabTracker();
   const late = { ...cab, clock: 1406 };
@@ -110,7 +110,7 @@ test('reads "Then terminate at" below the next stop or departure', () => {
 
 test('a late arrival stays late when "Expt." goes away at the platform', () => {
   const line = [{ name: 'Belmond Green', time: 1395 }, { name: 'Leaton', time: 1401 }];
-  const { box, times, ...cab } = parseCab(terminate, line);
+  const { box, times, anchor, distance, passing, ...cab } = parseCab(terminate, line);
   const t = new CabTracker();
   const on = { ...cab, there: false, expected: 1403, clock: 1400 };
   assert.equal([1, 2].map(() => t.add(on, line)).at(-1).delay, 2);
