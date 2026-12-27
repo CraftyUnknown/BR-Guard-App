@@ -203,7 +203,7 @@ async function readCards(frame, stops, withPanel) {
 export async function readFrame(frame, stops, { withPanel = true, search = true, details = true, region = null, today = null } = {}) {
   const look = async (rect, target, passes = frame.passes ?? BOTH) => mergePasses(await Promise.all(passes.map((p) => frame.ocr(rect, target, p))));
   const finish = async (result, area = null) => {
-    await fillGaps(result, result.fields.kind === 'smartcard' ? (rect, target) => look(rect, target, ['light']) : look, stops, frame);
+    await fillGaps(result, result.fields.kind === 'smartcard' ? (rect, target) => look(rect, target, ['light']) : (rect, target) => look(rect, target, BOTH), stops, frame);
     if (today) await confirmDates(result, frame, today);
     return { ...result, region: area, sure: result.boxes.length > 0 && result.boxes.every((b) => b.conf >= 80) };
   };

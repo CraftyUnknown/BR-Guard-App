@@ -58,6 +58,13 @@ export function frameFrom(canvas) {
       c.drawImage(canvas, rect.x0, rect.y0, w, rect.y1 - rect.y0, 0, 0, out.width, out.height);
       let words;
       if (isApp) {
+        if (pass === 'min') {
+          // White letters on an orange card are hard to tell from it, unless only the darkest colour channel is left.
+          const image = c.getImageData(0, 0, out.width, out.height);
+          const grey = channelPass(image.data, pass);
+          for (let i = 0, p = 0; p < grey.length; i += 4, p++) image.data[i] = image.data[i + 1] = image.data[i + 2] = grey[p];
+          c.putImageData(image, 0, 0);
+        }
         ({ words } = await NativeOcr.recognize({ image: out.toDataURL('image/jpeg', 0.9).split(',')[1] }));
       } else {
         const image = c.getImageData(0, 0, out.width, out.height);
