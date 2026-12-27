@@ -43,6 +43,7 @@ export function showAlerts(alerts, role, acknowledge, { shift = 0, reply } = {})
   const alert = waiting[0];
   if (!alert) {
     popup?.remove();
+    if (popup) dispatchEvent(new Event('steps'));
     popup = shown = null;
     return;
   }
@@ -65,6 +66,7 @@ export function showAlerts(alerts, role, acknowledge, { shift = 0, reply } = {})
   );
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   document.body.append(popup);
+  dispatchEvent(new Event('steps'));
   popup.querySelector('button').focus();
   chime();
 }

@@ -28,8 +28,9 @@ export function openPlanner({ code = null, onLeave, onOpen, onTimetable, onSignI
     const mine = ++turn;
     clearTimeout(timer);
     current = null;
+    dispatchEvent(new Event('steps'));
     title.textContent = 'Shift planner';
-    if (!signedIn()) return show(h('p', {}, 'Plan trains ahead with your crew: everyone picks the trains they drive or guard, and opens the room from here.'), openForm(), h('p.hint', {}, 'You need an account to plan a shift or take a train.'), h('button.primary', { onclick: onSignIn }, 'Sign in or create an account'));
+    if (!signedIn()) return show(h('p', {}, 'Plan trains ahead with your crew: everyone picks the trains they drive or guard, and opens the room from here.'), openForm(), h('p.hint', {}, 'You need an account to plan a shift or take a train.'), h('button.primary', { onclick: () => onSignIn() }, 'Sign in or create an account'));
     show(h('p.hint', {}, 'Loading'));
     let plans;
     try {
@@ -54,6 +55,7 @@ export function openPlanner({ code = null, onLeave, onOpen, onTimetable, onSignI
     const mine = ++turn;
     clearTimeout(timer);
     current ??= { code: wanted };
+    dispatchEvent(new Event('steps'));
     try {
       const { plan } = await api('plan', { code: wanted });
       if (mine === turn) display(plan);
@@ -108,7 +110,7 @@ export function openPlanner({ code = null, onLeave, onOpen, onTimetable, onSignI
     show(
       h('p', {}, `${day(plan.date)}, planned by ${plan.owner}`),
       h('div.actions', {}, h('button', { onclick: send }, `Share code ${plan.code}`), plan.mine ? h('button.primary', { onclick: () => edit(null) }, 'Add a train') : null),
-      signedIn() ? null : h('p.warning', {}, 'Sign in to take a train. ', h('button', { onclick: onSignIn }, 'Sign in')),
+      signedIn() ? null : h('p.warning', {}, 'Sign in to take a train. ', h('button', { onclick: () => onSignIn(plan.code) }, 'Sign in')),
       plan.conflicts.length ? h('div.warning', {}, h('strong', {}, 'Two trains at one platform'), ...plan.conflicts.map((c) => h('p', {}, `${formatTime(c.from + shift)} ${c.station}, platform ${c.platform}: ${c.a} and ${c.b}`))) : null,
       plan.trains.length ? h('ol.cards.plan', {}, ...plan.trains.map((t) => {
         const start = t.stops[0];
@@ -123,5 +125,5 @@ export function openPlanner({ code = null, onLeave, onOpen, onTimetable, onSignI
 
   if (code) open(code);
   else list();
-  return { el, close() { turn = -1; clearTimeout(timer); } };
+  return { el, steps: () => (current ? [list] : []), close() { turn = -1; clearTimeout(timer); } };
 }

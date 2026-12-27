@@ -7,6 +7,7 @@ import { dangerView, driveView } from './drive.js';
 import { followUpdates, updateNotice } from './update.js';
 import { openPlanner } from './planner.js';
 import { openStationBoard } from './stationboard.js';
+import { followBack, stepsChanged } from './back.js';
 import { alertText, formatTime, zoneShift } from '../../shared/time.js';
 import { chime, isPopup, showAlerts, unlockSound } from './alerts.js';
 import { openDesk } from './desk.js';
@@ -36,7 +37,23 @@ let desk = null;
 let page = null; // account, planner or departure board
 const crew = () => role === 'guard' || role === 'driver';
 
-const show = (el) => app.replaceChildren(el);
+let undo = null; // closes a form that lies over a room or page
+
+/** Shows a screen. back closes it if it lies over another one, which is then shown again. */
+function show(el, back = null) {
+  undo = back;
+  app.replaceChildren(el);
+  stepsChanged();
+}
+
+/** How to get back to the start screen, step by step. */
+function backSteps() {
+  const last = undo ? [undo] : [];
+  if (screen === 'home') return [];
+  if (screen === 'room' || screen === 'edit') return [leave, ...last];
+  if (screen === 'page') return page ? [...page.steps(), ...last] : [home];
+  return [home];
+}
 
 // Kept outside the room's own screen, which is drawn anew with every change.
 const driveBox = h('div.drive-box');
@@ -252,7 +269,7 @@ function queueTimetable() {
     if (!act({ type: 'queue', ...t })) return;
     toast('Saved. It starts when this train terminates.', 'info', 6000);
     back();
-  } }));
+  } }), back);
 }
 
 function newTimetable() {
@@ -261,7 +278,7 @@ function newTimetable() {
     screen = 'room';
     drawRoom();
   };
-  show(setupScreen({ heading: 'New timetable', submitLabel: 'Update for everyone', initial: { service: room.service, stops: [], next: 0 }, onCancel: back, onSubmit: (t) => act({ type: 'timetable', ...t }) && back() }));
+  show(setupScreen({ heading: 'New timetable', submitLabel: 'Update for everyone', initial: { service: room.service, stops: [], next: 0 }, onCancel: back, onSubmit: (t) => act({ type: 'timetable', ...t }) && back() }), back);
 }
 
 function edit() {
@@ -270,7 +287,7 @@ function edit() {
     screen = 'room';
     drawRoom();
   };
-  show(setupScreen({ heading: 'Edit timetable', submitLabel: 'Save timetable', initial: room, onCancel: back, onSubmit: (t) => act({ type: 'timetable', ...t }) && back() }));
+  show(setupScreen({ heading: 'Edit timetable', submitLabel: 'Save timetable', initial: room, onCancel: back, onSubmit: (t) => act({ type: 'timetable', ...t }) && back() }), back);
 }
 
 function leave() {
@@ -310,32 +327,34 @@ function dispatch(add) {
 }
 
 /** Account, planner and departure board: pages of their own, without a room. */
-function visit(make) {
+function visit(make, previous = null) {
   page?.close();
   unlockSound();
   screen = 'page';
-  page = make();
+  const made = make();
+  page = { ...made, steps: () => [...(previous ? [home] : []), previous ?? home, ...(made.steps?.() ?? [])] };
   show(page.el);
   scrollTo(0, 0);
 }
-const accountPage = (tab) => visit(() => openAccount({ tab, onLeave: home, onFollow: (c) => { closePage(); role = 'passenger'; join(c, role); } }));
+const accountPage = (tab, previous) => visit(() => openAccount({ tab, onLeave: previous ?? home, onFollow: (c) => { closePage(); role = 'passenger'; join(c, role); } }), previous);
 const boardPage = (station) => visit(() => openStationBoard({ station, onLeave: home }));
 const plannerPage = (code) => visit(() => openPlanner({
-  code, onLeave: home, onSignIn: () => accountPage(),
+  code, onLeave: home, onSignIn: (shift) => accountPage(undefined, () => plannerPage(shift)),
   onOpen(seat) { closePage(); role = seat.role; join(seat.code, seat.role, seat.token); },
   onTimetable({ heading, submitLabel, initial, onDone }) {
     const { el } = page;
-    show(setupScreen({ heading, submitLabel, initial, onCancel: () => show(el), async onSubmit(t) {
+    const back = () => show(el);
+    show(setupScreen({ heading, submitLabel, initial, onCancel: back, async onSubmit(t) {
       const form = document.querySelector('.setup');
       form.classList.add('sending');
       try {
         await onDone(t);
-        show(el);
+        back();
       } catch (err) {
         form.classList.remove('sending');
         toast(err.message, 'bad', 6000);
       }
-    } }));
+    } }), back);
   },
 }));
 function closePage() {
@@ -406,10 +425,11 @@ async function keepAwake() {
 }
 document.addEventListener('visibilitychange', keepAwake);
 home();
+followBack(backSteps);
 // Someone scanned a sold ticket with their phone's camera.
 const scanned = ticketCode(location.search);
 if (scanned) {
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(history.state, '', location.pathname);
   showScannedTicket(scanned);
 }
 const opened = new URLSearchParams(location.search);

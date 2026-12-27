@@ -3,7 +3,7 @@ import { h } from './dom.js';
 
 let count = 0;
 
-/** A dropdown with a search field. Returns { el, close }; el.querySelector('button') opens it. */
+/** A dropdown with a search field. Returns { el, close, isOpen }; el.querySelector('button') opens it. */
 export function picker({ names, value = null, label, placeholder, onPick }) {
   const id = `picker-${++count}`;
   let found = [];
@@ -61,6 +61,7 @@ export function picker({ names, value = null, label, placeholder, onPick }) {
     search.value = '';
     fill();
     fit();
+    dispatchEvent(new Event('steps'));
     search.focus();
     if (found.includes(value)) mark(found.indexOf(value));
     document.addEventListener('pointerdown', outside);
@@ -69,10 +70,11 @@ export function picker({ names, value = null, label, placeholder, onPick }) {
   function close(back = false) {
     if (panel.hidden) return;
     panel.hidden = true;
+    dispatchEvent(new Event('steps'));
     button.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', outside);
     window.visualViewport?.removeEventListener('resize', fit);
     if (back) button.focus();
   }
-  return { el, close };
+  return { el, close, isOpen: () => !panel.hidden };
 }

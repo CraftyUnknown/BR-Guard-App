@@ -24,10 +24,11 @@ export function openDialog(build, className = '') {
   const dialog = h('dialog', { className });
   const close = () => dialog.close();
   dialog.append(...[build(close)].flat().filter(Boolean));
-  dialog.addEventListener('close', () => dialog.remove());
+  dialog.addEventListener('close', () => { dialog.remove(); dispatchEvent(new Event('steps')); });
   dialog.addEventListener('click', (e) => e.target === dialog && close());
   document.body.append(dialog);
   dialog.showModal();
+  dispatchEvent(new Event('steps')); // see back.js
   return dialog;
 }
 

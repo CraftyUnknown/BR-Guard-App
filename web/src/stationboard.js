@@ -74,7 +74,7 @@ export function openStationBoard({ station = null, onLeave }) {
   draw();
   load();
   const ticking = setInterval(() => (clock.textContent = time()), 1000);
-  return { el, close() { closed = true; pick.close(); clearTimeout(timer); clearInterval(ticking); if (document.fullscreenElement) document.exitFullscreen(); } };
+  return { el, steps: () => (pick.isOpen() ? [() => pick.close()] : []), close() { closed = true; pick.close(); clearTimeout(timer); clearInterval(ticking); if (document.fullscreenElement) document.exitFullscreen(); } };
 }
 
 /** What the screens inside this train show. getRoom always returns the latest state. */
