@@ -1,4 +1,5 @@
 import { callsOnly } from './calls.js';
+import { HOURS_TEXT } from './tariffs.js';
 import { bestMatch, letters, similarity, toSegments } from './text.js';
 import { MONTHS, addDays, isoDate, showDate } from './time.js';
 
@@ -19,6 +20,10 @@ const TYPES = Object.keys(KINDS).flatMap((tariff) =>
 );
 
 const isLabel = (s, label, min = 0.8) => similarity(s.text, label) >= min;
+// The word is sometimes stuck to the station: "FromMeryon"
+const FROM = /^(?:[Ff][Rr][Oo][Mm]\b|From(?=[A-Z]))[\s:.\-]*/;
+const TO = /^(?:[Tt][Oo]\b|To(?=[A-Z]))[\s:.\-]*/;
+const PART = /\s+(outward)\W*$/i; // of a paper return, right of its type
 const box = ({ x0, y0, x1, y1 }) => ({ x0, y0, x1, y1 });
 
 export function findDate(text) {
@@ -82,7 +87,7 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
   const panel = {};
   // A name that is on the timetable (give or take a letter) confirms itself, however unsure the reader was.
   const mark = (key, seg) => {
-    const exact = (key === 'from' || key === 'to') && names.some((n) => similarity(seg.text.replace(/^(from|to)\b/i, ''), n) > 0.87);
+    const exact = (key === 'from' || key === 'to') && names.some((n) => similarity(seg.text.replace(FROM, '').replace(TO, ''), n) > 0.87);
     boxes.push({ key, ...box(seg), conf: exact ? 100 : seg.conf });
   };
   const set = (key, value, seg) => {
@@ -119,15 +124,18 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
 
   // Ticket type
   for (const s of segs) {
-    const type = findType(s.text.replace(/^ticket type/i, ''));
+    const type = findType(s.text.replace(/^ticket type/i, '').replace(PART, ''));
     if (type) set('type', type.label, s);
     if (type && fields.tariff === undefined) Object.assign(fields, { tariff: type.tariff, trip: type.trip });
     // Its own box, so that just this part can be pointed at.
     if (type?.first) set('class', 'First', { ...s, ...words.find((w) => /^\W*[1Il|][s5]t\W*$/i.test(w.text) && w.x0 >= s.x0 - 1 && w.x1 <= s.x1 + 1 && w.y0 >= s.y0 - 1 && w.y1 <= s.y1 + 1), conf: s.conf });
   }
 
+  // The outward half of a paper return is for its day of travel only.
+  if (fields.kind === 'paper' && segs.some((s) => similarity(s.text, 'Outward') > 0.8 || PART.test(s.text))) Object.assign(fields, { outward: true, dated: true });
+
   // From / To on paper tickets and scanned smartcards
-  for (const [key, re] of [['from', /^from\b[\s:.\-]*/i], ['to', /^to\b[\s:.\-]*/i]]) {
+  for (const [key, re] of [['from', FROM], ['to', TO]]) {
     for (const s of segs) {
       if (!re.test(s.text)) continue;
       const rest = s.text.replace(re, '');
@@ -153,7 +161,9 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
       ['to', above(right, 'x1'), right?.text.trim() ?? codes?.m[2]],
     ]) {
       const at = seg ?? (key === 'from' ? left : right) ?? codes?.s;
-      const byName = seg && bestMatch(seg.text, names, 0.72);
+      // Long names are shortened: "AVONHILL" above AVH is Avonhill Silverton.
+      const short = seg && code && letters(seg.text).length > 4 ? names.filter((n) => inOrder(code, n) && similarity(letters(n).slice(0, letters(seg.text).length), seg.text) >= 0.8) : [];
+      const byName = seg && (bestMatch(seg.text, names, 0.72) ?? (short.length === 1 ? short[0] : null));
       const byCode = code ? names.filter((n) => inOrder(code, n)) : [];
       if (byName) set(key, byName, at);
       else if (byCode.length === 1 && !seg) set(key, byCode[0], at);
@@ -178,7 +188,7 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
       else if (panelSeen) panel.today ??= d.iso;
     } else if (d.style === 'card' || onCard) {
       if (!fields.cardUntil) set('cardUntil', d.iso, s);
-    } else if (label === 'until' || (!label && d.style === 'until')) set('until', d.iso, s);
+    } else if (label === 'until' || (!label && d.style === 'until' && fields.kind !== 'paper')) set('until', d.iso, s);
     else if (label) {
       set('date', d.iso, s);
       fields.dated = true;
@@ -257,10 +267,17 @@ function titleCase(text) {
  * needsCard names the fourthcard that is still to be shown, when all else about the ticket was read.
  * needsClass: all else is fine, and only the guard can tell whether the passenger sits in first class.
  * fields.dated: the words "Date of Travel" were read beside the date. Paper returns say "Valid until" there instead.
+ * fields.outward: the outward half of a paper return.
  * fields.noCard: the guard says that the passenger has none. fields.inFirst: true or false, likewise.
  */
 export function validateTicket(read, { stops: all = [], next: at = 0, skipped = false, today, returnsUntil, tariffs = {} }) {
   const fields = { ...read };
+  // Advance tickets are for the one day on them, whatever it is called there.
+  const advance = fields.tariff === 'advance';
+  if (advance && fields.until) {
+    fields.date ??= fields.until;
+    delete fields.until;
+  }
   const { stops, next } = callsOnly(all, at);
   const problems = [];
   const wrong = [];
@@ -281,7 +298,7 @@ export function validateTicket(read, { stops: all = [], next: at = 0, skipped = 
   if (fields.class === 'First' && fields.inFirst === false) problem('class', 'First class ticket, but not sitting in first class');
 
   if (!fields.tariff) missing.push('ticket type');
-  else if (tariffs[fields.tariff] === false) problem('type', `${TARIFFS[fields.tariff]} tickets are not valid at this time`);
+  else if (tariffs[fields.tariff] === false) problem('type', `${TARIFFS[fields.tariff]} tickets are not valid at this time (${HOURS_TEXT[fields.tariff] ?? 'see the info panel'})`);
 
   const index = (name) => stops.findIndex((s) => s.name === name);
   const from = index(fields.from);
@@ -308,14 +325,15 @@ export function validateTicket(read, { stops: all = [], next: at = 0, skipped = 
 
   // A later date on paper whose label was not legible could be either.
   if (fields.kind === 'paper' && !fields.dated && fields.date === fields.until) delete fields.date;
-  const unclear = fields.kind === 'paper' && !fields.dated && !fields.until && fields.date > today;
+  const unclear = !advance && fields.kind === 'paper' && !fields.dated && !fields.until && fields.date > today;
   if (unclear) checks.push(`Is ${showDate(fields.date)} the day of travel, or until when it is valid?`);
   else if (!fields.date) {
     if (!fields.until || fields.kind === 'eticket') missing.push('travel date');
   }
   else if (fields.date > today) problem('date', `Not valid until ${showDate(fields.date)}`);
   else if (fields.date < today) {
-    if (fields.trip === 'single') problem('date', `Dated ${showDate(fields.date)}, not today`);
+    if (fields.trip === 'single' || advance) problem('date', `Dated ${showDate(fields.date)}, not today`);
+    else if (fields.outward) problem('date', `Outward part for ${showDate(fields.date)}, not today`);
     else if (fields.trip === 'return') {
       if (addDays(fields.date, 30) < today) problem('date', `Return expired (dated ${showDate(fields.date)})`);
       // With a date printed that it is valid until, that date decides.
@@ -326,7 +344,7 @@ export function validateTicket(read, { stops: all = [], next: at = 0, skipped = 
     const limit = returnsUntil ?? addDays(today, 30);
     if (fields.until < today) problem('until', `Expired ${showDate(fields.until)}`);
     else if (fields.until > limit) problem('until', `Valid-until date is past the ${showDate(limit)} limit`);
-  } else if (fields.kind === 'eticket' && fields.trip === 'return') missing.push('valid-until date');
+  } else if (fields.kind === 'eticket' && fields.trip === 'return' && !advance) missing.push('valid-until date');
 
   const card = !fields.noCard && fields.card;
   if (card && fields.cardUntil && fields.cardUntil < today) problem('cardUntil', `Fourthcard expired ${showDate(fields.cardUntil)}`);

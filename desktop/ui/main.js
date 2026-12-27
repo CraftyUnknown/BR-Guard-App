@@ -8,6 +8,7 @@ import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
 import { DriveTracker, driveAreas, parseDistance, parseSignal, signalAspect, signalCorner, signalLetters, signalPlace, signalStep } from '../../shared/drive.js';
 import { DEPOTS, STATIONS } from '../../shared/network.js';
+import { noteTariffs, tariffsNow } from '../../shared/tariffs.js';
 import { describeDelay, formatTime, gameToday, zoneShift } from '../../shared/time.js';
 import { chime, unlockSound } from '../../web/src/alerts.js';
 import { driveView } from '../../web/src/drive.js';
@@ -261,9 +262,9 @@ async function look(phone) {
   const read = { ...(await readFrame(frameFrom(shot.canvas), room.stops, { withPanel, today: gameToday(panel) })), accept: shot.accept };
   if (Object.keys(read.panel.tariffs ?? {}).length) panel.seenAt = Date.now();
   if (read.panel.today) Object.assign(panel, { today: read.panel.today, readAt: Date.now() });
-  Object.assign(panel.tariffs, read.panel.tariffs);
+  noteTariffs(panel.tariffs, read.panel.tariffs);
   read.fields = withPhone(read.fields, phone ?? {});
-  const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, today: gameToday(panel), tariffs: panel.tariffs });
+  const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, today: gameToday(panel), tariffs: tariffsNow(panel.tariffs, room.clockOffset) });
   return { shot, read, result, id: JSON.stringify([read.fields, result.status]) };
 }
 

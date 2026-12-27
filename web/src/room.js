@@ -11,7 +11,7 @@ import { openReport } from './report.js';
 import { openTrainScreen } from './stationboard.js';
 import { openScanner } from './scanner.js';
 import { openSell } from './sell.js';
-import { openShift, recordTicket } from './shift.js';
+import { openScans, openShift, recordTicket } from './shift.js';
 
 let showPassed = false;
 let currentRoom = null;
@@ -158,7 +158,8 @@ function menu({ room, role, act, onSettings, onQueue }) {
     return [
       h('h2', {}, 'Menu'),
       h('div.menu', {},
-        crew ? item('Your shift', guard ? 'Statistics and ticket history' : 'Trains, stations and punctuality', () => openShift(guard)) : null,
+        crew ? item('Your shift', guard ? 'Statistics and tickets sold' : 'Trains, stations and punctuality', () => openShift(guard)) : null,
+        guard ? item('Scan history', 'Checked tickets with pictures and details', openScans) : null,
         crew && !room.terminated ? item('Next timetable', room.queue.length ? `${room.queue.length} waiting. Add another` : 'Scan it now; it starts when this train terminates', onQueue) : null,
         item('Passenger information', 'The screen inside the train', () => openTrainScreen(() => currentRoom)),
         crew && room.report ? item('Trip report', `${room.report.from} to ${room.report.to}`, () => openReport(room.report)) : null,

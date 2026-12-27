@@ -77,7 +77,7 @@ export class Rooms {
     let code;
     do code = Array.from({ length: 5 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
     while (this.rooms.has(code));
-    const room = { code, ...clean, listed, trip: newTrip(this.now(), clean.next), report: null, autoNext: true, clockOffset: 0, skipped: false, held: null, computerAuto: {}, cab: { at: 0, station: null, delay: null }, alerts: [], nextAlertId: 1, tokens: {}, version: 1, queue: [], push: {}, online: {}, passengers: new Set(), dispatchers: new Set(), touched: this.now() };
+    const room = { code, ...clean, listed, trip: newTrip(this.now(), clean.next), report: null, autoNext: true, clockOffset: 0, skipped: false, skippedFrom: null, held: null, computerAuto: {}, cab: { at: 0, station: null, delay: null }, alerts: [], nextAlertId: 1, tokens: {}, version: 1, queue: [], push: {}, online: {}, passengers: new Set(), dispatchers: new Set(), touched: this.now() };
     this.rooms.set(code, room);
     return { room, token: this.#seat(room, role) };
   }
@@ -147,6 +147,7 @@ export class Rooms {
     stops.splice(index, 0, { name, time, delay: stops[Math.max(0, index - 1)].delay, platform: PLATFORM.test(platform ?? '') ? platform : null, arrival: arrivalBefore(arrival, time), pass: pass === true });
     room.touched = this.now();
     if (index < room.next) room.next++;
+    if (room.skipped && index < room.skippedFrom) room.skippedFrom++;
     if (room.trip) for (const part of [room.trip, ...Object.values(room.trip.crew)]) if (index < part.from) part.from++;
     room.next = nextCall(stops, room.next);
     if (room.held !== null && room.held >= index) room.held++;
@@ -267,6 +268,7 @@ export class Rooms {
         const before = later.map((s) => s.delay);
         for (const s of later) s.delay = action.reset ? 0 : Math.max(-60, Math.min(720, s.delay + action.minutes));
         if (later.every((s, i) => s.delay === before[i])) return;
+        this.#backTo(room, action.stop);
         const at = `{time} ${first.name}`;
         this.#alert(room, role, 'delay', action.stop > room.next ? `${describeDelay(first.delay)} from ${at}` : `${describeDelay(first.delay)} - ${at}`, { stop: action.stop, time: first.time + first.delay });
         return;
@@ -361,13 +363,25 @@ export class Rooms {
     room.held = null;
   }
 
-  /** Writes the trip report, once for each train. */
+  /** With a new delay, a station from index on that only the clock had passed may still lie ahead: it is the next one again. */
+  #backTo(room, index) {
+    if (!room.skipped || !Number.isInteger(room.skippedFrom)) return;
+    const clock = ukMinutes(this.now()) + room.clockOffset;
+    const ahead = (s) => (((s.time + s.delay - clock + 720) % 1440) + 1440) % 1440 >= 720; // its minute is not over
+    const back = room.stops.findIndex((s, i) => i >= Math.max(index, room.skippedFrom) && i < room.next && !s.pass && ahead(s));
+    if (back < 0) return;
+    if (room.next >= room.stops.length) room.report = null; // not at the end after all
+    room.next = back;
+    room.skipped = back > room.skippedFrom;
+  }
+
+  /** Writes the trip report. A trip counts once, also if the train turns out to run on after it. */
   #finish(room) {
-    if (room.next < room.stops.length || !room.trip || room.trip.done) return;
+    if (room.next < room.stops.length || !room.trip || (room.trip.done && room.report)) return;
     const rep = report(room, this.now());
     if (rep) {
       room.report = rep;
-      this.onFinish?.(room, rep);
+      if (!room.trip.done) this.onFinish?.(room, rep);
     }
     room.trip.done = true;
   }
@@ -409,9 +423,10 @@ export class Rooms {
       s.delay = delay;
       if (Number.isInteger(old?.arrived)) s.arrived = old.arrived;
     }
+    const from = clean.stops.findIndex((s) => s.name === room.stops[room.skippedFrom]?.name);
     const same = room.stops[room.next]?.name === clean.stops[clean.next].name;
     Object.assign(room, { service: clean.service, stops: clean.stops });
-    if (same) room.next = clean.next;
+    if (same) Object.assign(room, { next: clean.next, skippedFrom: from < 0 ? clean.next : from });
     else this.#moveTo(room, clean.next);
   }
 
@@ -441,6 +456,7 @@ export class Rooms {
       // Past the last station the train has terminated.
       while (room.next <= last && isOver(room.stops[room.next], clock)) room.next = nextCall(room.stops, room.next + 1);
       if (room.next === start) continue;
+      if (!room.skipped) room.skippedFrom = start;
       room.skipped = true;
       this.#finish(room);
       this.#startQueued(room);

@@ -120,7 +120,7 @@ The button on the start screen shows whether the server is online and how fast i
 ## Times and skipping stations
 
 - **Your time zone:** the game runs on UK time. The room keeps game times, and each device shows them in its own time zone. Only the timetable editor shows them as the game does.
-- **Skip to next station by time** (on by default) moves on once a station's departure minute, including its delay, is over. A station you set as next by hand stays until someone moves on.
+- **Skip to next station by time** (on by default) moves on once a station's departure minute, including its delay, is over. A station you set as next by hand stays until someone moves on. If a new delay puts a skipped station's departure ahead again, it becomes the next station again. Stations left with **Depart**, by hand or by the driver's PC stay behind.
 - **Clock:** if the game's clock differs from UK time, tap the clock at the top and enter the game's time.
 
 ## Driver's computer
@@ -154,6 +154,10 @@ With the guard's PC linked, pressing **Z** or **Y** sends the driver "Depart" fo
 3. **First class:** for a first class ticket ("1st") a popup asks whether the passenger is sitting in first class. **No** declines the ticket and marks the class on it.
 
 With *Reject invalid tickets* switched on, the computer clicks the wrong item and then **Reject Ticket** at the bottom.
+
+Ticket types follow the clock, unless the game's info panel shows otherwise: *Off-Peak* before 06:00 and from 09:30, *Super Off-Peak* 10:00 to 15:30 and 19:30 to 04:30, both all day at weekends, *Anytime* always, and *Advance* at any time but only on its date.
+
+**Menu → Scan history** lists the checked tickets with the camera's pictures, all details and the reason. It stays on your device; starting a new shift clears it.
 
 On paper tickets the small words above the date decide: *Date of Travel* is the day it is for, *Valid until* the last day. If they cannot be read, the app asks instead of declining.
 

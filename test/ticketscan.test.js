@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseClick, cleanCard, withPhone } from '../shared/auto.js';
+import { noteTariffs, tariffsAt, tariffsNow } from '../shared/tariffs.js';
 import { parseTicket, TicketTracker, validateTicket } from '../shared/ticket.js';
 import { TicketScan } from '../shared/ticketscan.js';
 
@@ -189,4 +190,51 @@ test('capitals on an e-ticket and a long year on a fourthcard do not turn into a
   const { fields } = parseTicket([w('27', 60, 0), w('DEC', 80, 0), w('2026', 108, 0), w('CUF', 250, 0), w('-', 278, 0), w('AVH', 290, 0), w('VALID', 250, 100), w('UNTIL', 294, 100), w('25', 250, 114), w('JAN', 270, 114), w('2027', 298, 114),
     w('YOUTH', 500, 0), w('SAVER', 544, 0), w('FOURTHCARD', 588, 0), w('VALID', 500, 100), w('UNTIL', 544, 100), w('19', 500, 114), w('APR', 520, 114), w('2027', 548, 114)]);
   assert.deepEqual([fields.date, fields.until, fields.card, fields.cardUntil], ['2026-12-27', '2027-01-25', 'Youth Saver', '2027-04-19']);
+});
+
+test('off-peak and super off-peak go by the clock on weekdays, and are good all weekend', () => {
+  const good = (time, day = '2026-12-28') => Object.entries(tariffsAt(Date.parse(`${day}T${time}:00Z`))).filter(([, ok]) => ok).map(([k]) => k).join();
+  const [all, off, any] = ['anytime,offpeak,superoffpeak', 'anytime,offpeak', 'anytime'];
+  for (const [time, want] of [['00:00', all], ['04:29', all], ['04:30', off], ['05:59', off], ['06:00', any], ['09:29', any], ['09:30', off], ['10:00', all], ['15:29', all], ['15:30', off], ['19:29', off], ['19:30', all], ['23:59', all]]) assert.equal(good(time), want, time);
+  for (const day of ['2026-12-26', '2026-12-27']) assert.equal(good('08:00', day), all, day);
+  assert.equal(tariffsAt(Date.parse('2026-07-01T08:45:00Z')).offpeak, true, 'summer time');
+  assert.equal(tariffsAt(Date.parse('2026-12-28T09:00:00Z'), 45).offpeak, true, 'the game’s clock is ahead');
+});
+
+test('the game’s info panel counts before the clock, until the hours next change', () => {
+  const at = (time) => Date.parse(`2026-12-28T${time}:00Z`);
+  const seen = {};
+  noteTariffs(seen, { offpeak: true, superoffpeak: false }, at('08:00'));
+  assert.equal(tariffsNow(seen, 0, at('09:00')).offpeak, true);
+  assert.equal(tariffsNow(seen, 0, at('10:30')).superoffpeak, true);
+  assert.equal(tariffsNow({}, 0, at('09:00')).offpeak, false);
+});
+
+test('an Advance ticket is good at any time, but only on its date', () => {
+  const about = { stops: [{ name: 'Leaton' }, { name: 'Rowton' }], next: 1, today: '2026-12-28', tariffs: tariffsAt(Date.parse('2026-12-28T08:00:00Z')) };
+  const advance = { kind: 'paper', type: 'Advance Single', tariff: 'advance', trip: 'single', from: 'Leaton', to: 'Rowton', discount: null };
+  assert.equal(validateTicket({ ...advance, date: '2026-12-28' }, about).status, 'valid');
+  assert.match(validateTicket({ ...advance, date: '2026-12-29' }, about).reasons[0], /Not valid until/);
+  assert.match(validateTicket({ ...advance, until: '2026-12-29' }, about).reasons[0], /Not valid until/);
+  assert.match(validateTicket({ ...advance, date: '2026-12-27' }, about).reasons[0], /not today/);
+  assert.match(validateTicket({ ...advance, type: 'Off-Peak Single', tariff: 'offpeak', date: '2026-12-28' }, about).reasons[0], /not valid at this time \(before 06:00 and from 09:30 on weekdays\)/);
+});
+
+test('the outward half of a paper return: "05-Feb-2026" is its day of travel', () => {
+  const w = (text, x0, y0, h = 14) => ({ text, conf: 95, x0, y0, x1: x0 + text.length * 9, y1: y0 + h });
+  const read = (label) => parseTicket([w('Off-Peak', 0, 0), w('Return', 80, 0), w('Outward', 330, 0), w('Valid', 0, 40), w('for', 50, 40), w('one', 82, 40), w('journey', 114, 40), ...label, w('05-Feb-2026', 330, 50), w('FromMeryon', 0, 65), w('To', 0, 90), w('Leaton', 70, 90), w('Standard', 40, 130), w('Class', 118, 130), w('Network', 40, 150)], [{ name: 'Meryon' }, { name: 'Leaton' }]).fields;
+  for (const label of [[], [w('Date', 330, 36, 9), w('of', 370, 36, 9), w('Travel', 392, 36, 9)]]) {
+    const fields = read(label);
+    assert.deepEqual([fields.type, fields.from, fields.to, fields.date, fields.until, fields.discount], ['Off-Peak Return', 'Meryon', 'Leaton', '2026-02-05', undefined, 'Network']);
+    const judge = (today) => validateTicket({ ...fields, noCard: false, discount: null }, { stops: [{ name: 'Meryon' }, { name: 'Leaton' }], next: 1, today });
+    assert.equal(judge('2026-02-05').status, 'valid');
+    assert.match(judge('2026-02-06').reasons[0], /Outward part/);
+    assert.match(judge('2026-02-04').reasons[0], /Not valid until/);
+  }
+});
+
+test('an e-ticket shortens long names', () => {
+  const w = (text, x0, y0, h = 10) => ({ text, conf: 95, x0, y0, x1: x0 + text.length * h * 0.8, y1: y0 + h });
+  const { fields } = parseTicket([w('BELMOND', 0, 0), w('GREEN', 62, 0), w('AVONHILL', 300, 0), w('BGN', 0, 14, 24), w('AVH', 306, 14, 24), w('TICKET', 0, 60), w('TYPE', 54, 60)], [{ name: 'Belmond Green' }, { name: 'Avonhill Silverton' }]);
+  assert.deepEqual([fields.from, fields.to], ['Belmond Green', 'Avonhill Silverton']);
 });
