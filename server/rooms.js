@@ -421,8 +421,17 @@ export class Rooms {
 
   /** Moves on from stations whose minute is over. Returns the rooms that changed. */
   tick() {
-    const changed = [];
+    const changed = new Set();
     for (const room of this.rooms.values()) {
+      // The driver's computer went silent: nobody may go on seeing an old signal or old doors.
+      if (room.drive && this.now() - room.drive.at >= DRIVE_FRESH) {
+        room.drive = null;
+        changed.add(room);
+      }
+      if (room.doors && this.now() - room.doors.at >= CAB_FRESH) {
+        room.doors = null;
+        changed.add(room);
+      }
       if (!room.autoNext || room.held === room.next || (!room.online.guard && !room.online.driver && !room.passengers.size && !room.dispatchers.size)) continue;
       const last = room.stops.length - 1;
       // The driver's own screen knows better than the clock, but it does not show the end.
@@ -435,9 +444,9 @@ export class Rooms {
       room.skipped = true;
       this.#finish(room);
       this.#startQueued(room);
-      changed.push(room);
+      changed.add(room);
     }
-    return changed;
+    return [...changed];
   }
 
   /** Rooms whose next departure is half a minute away. Each departure is returned once. */

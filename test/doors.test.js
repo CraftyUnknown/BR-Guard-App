@@ -61,3 +61,22 @@ test('a room shows the doors only while the driver’s computer reports them', (
   room.online.cab = null;
   assert.equal(doors(), null);
 });
+
+test('an old signal is taken away once the driver’s computer goes silent', () => {
+  const clock = { now: Date.parse('2026-12-26T12:00:00Z') };
+  const rooms = new Rooms(() => clock.now);
+  const { room } = rooms.create('driver', { service: 'Commuter', next: 0, stops: [{ name: 'Leaton', time: 730 }, { name: 'Rowton', time: 740 }] });
+  room.autoNext = false;
+  room.online.cab = {};
+  const report = () => rooms.setDrive(room, { signal: { name: 'AV350', distance: 0.25, aspect: 'green' } });
+  report();
+  assert.equal(rooms.view(room, 'guard').signal.aspect, 'green');
+  clock.now += 5000;
+  assert.deepEqual(rooms.tick(), []);
+  clock.now += 4000;
+  assert.deepEqual(rooms.tick(), [room], 'everyone is told');
+  assert.equal(rooms.view(room, 'guard').signal, null);
+  assert.deepEqual(rooms.tick(), [], 'once');
+  report();
+  assert.equal(rooms.view(room, 'guard').signal.name, 'AV350');
+});

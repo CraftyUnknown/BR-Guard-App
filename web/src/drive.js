@@ -16,6 +16,16 @@ export function dangerView(el, drive, now = Date.now()) {
   return true;
 }
 
+/** The next signal for the guard: a signal head with its lit lamps, and in words for who cannot tell the colours apart. All lamps are dark while it is not known. */
+export function signalView(signal) {
+  const aspect = signal?.aspect in ASPECTS ? signal.aspect : null;
+  // As on the real thing, red is the lowest lamp; two yellows light both.
+  const lit = { green: ['green', ''], double: ['yellow', 'yellow'], yellow: ['', 'yellow'], red: ['', 'red'] }[aspect] ?? ['', ''];
+  return h(`p.next-signal${aspect === 'red' ? '.red' : ''}${aspect ? '' : '.unknown'}`, { role: 'status', 'aria-label': aspect ? `Next signal ${signal.name}: ${ASPECTS[aspect]}` : 'Next signal not known' },
+    h('i', { 'aria-hidden': 'true' }, ...lit.map((c) => h(`b${c ? `.${c}` : ''}`))),
+    h('span', {}, aspect ? ASPECTS[aspect] : 'Signal', h('small', {}, aspect ? signal.name : 'unknown')));
+}
+
 /** Speed, limit, next signal and the hint to brake, as read from the driver's screen. */
 export function driveView(drive) {
   if (!drive) return null;
