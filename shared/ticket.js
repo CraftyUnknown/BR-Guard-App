@@ -213,6 +213,8 @@ function titleCase(text) {
  * Decides whether a ticket is good on this train.
  * `wrong` lists the field keys at fault, in the order found.
  * status: 'valid' | 'invalid' | 'check' (a person must look) | 'reading' (not enough read yet)
+ * needsCard names the fourthcard that is still to be shown, when all else about the ticket was read.
+ * fields.noCard: the guard says that the passenger has none.
  */
 export function validateTicket(fields, { stops: all = [], next: at = 0, skipped = false, today, returnsUntil, tariffs = {} }) {
   const { stops, next } = callsOnly(all, at);
@@ -227,8 +229,11 @@ export function validateTicket(fields, { stops: all = [], next: at = 0, skipped 
 
   if (!fields.kind && !fields.type && !fields.from && !fields.to) {
     if (fields.smartcardSeen) return { status: 'check', reasons: ['Tap the smartcard in the game to scan it'] };
-    if (!fields.card) return { status: 'reading', reasons: ['Point the camera at a ticket'] };
+    return { status: 'reading', reasons: [fields.card ? 'Scan the ticket first, then the fourthcard' : 'Point the camera at a ticket'] };
   }
+
+  // First, because this is the line of the ticket to reject it by.
+  if (fields.noCard && fields.discount) problem('discount', `No Fourthcard (ticket needs ${fields.discount})`);
 
   if (!fields.tariff) missing.push('ticket type');
   else if (tariffs[fields.tariff] === false) problem('type', `${TARIFFS[fields.tariff]} tickets are not valid at this time`);
@@ -271,19 +276,20 @@ export function validateTicket(fields, { stops: all = [], next: at = 0, skipped 
     else if (fields.until > limit) problem('until', `Valid-until date is past the ${showDate(limit)} limit`);
   } else if (fields.kind === 'eticket' && fields.trip === 'return') missing.push('valid-until date');
 
-  if (fields.cardUntil && fields.cardUntil < today) problem('cardUntil', `Fourthcard expired ${showDate(fields.cardUntil)}`);
-  if (fields.discount && fields.card && similarity(fields.discount, fields.card) < 0.7) {
+  const card = !fields.noCard && fields.card;
+  if (card && fields.cardUntil && fields.cardUntil < today) problem('cardUntil', `Fourthcard expired ${showDate(fields.cardUntil)}`);
+  if (fields.discount && card && similarity(fields.discount, fields.card) < 0.7) {
     problem('card', `Ticket needs a ${fields.discount} Fourthcard, passenger has ${fields.card}`);
-  } else if (fields.discount && !fields.card) checks.push(`Needs a ${fields.discount} Fourthcard: none seen`);
+  } else if (fields.discount && !card && !fields.noCard) checks.unshift(`Needs a ${fields.discount} Fourthcard: none seen`);
   else if (fields.discount === undefined) missing.push('fourthcard line');
-  if (fields.card && !fields.cardUntil) missing.push('fourthcard expiry');
+  if (card && !fields.cardUntil) missing.push('fourthcard expiry');
 
   if (problems.length) return { status: 'invalid', reasons: problems, wrong };
   if (missing.length) {
     if (fields.smartcardSeen && !fields.kind) return { status: 'check', reasons: ['Tap the smartcard in the game to scan it'] };
     return { status: 'reading', reasons: [`Still reading: ${missing.join(', ')}`] };
   }
-  if (checks.length) return { status: 'check', reasons: checks };
+  if (checks.length) return { status: 'check', reasons: checks, ...(fields.discount && !card && !fields.noCard && { needsCard: fields.discount }) };
   return { status: 'valid', reasons: [] };
 }
 

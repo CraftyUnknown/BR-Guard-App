@@ -1,0 +1,106 @@
+import { TicketTracker } from './ticket.js';
+
+const TICKET = ['type', 'from', 'to', 'date', 'until', 'kind', 'discount'];
+const CARD = ['card', 'cardUntil'];
+const differ = (keys, a, b) => keys.some((k) => a[k] && b[k] && a[k] !== b[k]);
+
+/**
+ * Checks tickets in the guard's order: first the ticket, then the fourthcard if the ticket lists
+ * one. The ticket is remembered while the camera moves on to the card. judge(fields) is validateTicket.
+ */
+export class TicketScan {
+  constructor(judge) {
+    this.judge = judge;
+    this.reset();
+  }
+
+  reset() {
+    this.tracker = new TicketTracker();
+    this.cards = new TicketTracker();
+    this.ticket = null; // the ticket whose fourthcard is wanted
+    this.settled = null; // the answer, once there is one for ticket and card
+    this.last = '';
+    this.others = 0;
+    this.empty = 0;
+  }
+
+  /** True while the ticket has been read and its fourthcard is still to come. */
+  get wantsCard() {
+    return !!this.ticket && !this.settled;
+  }
+
+  /**
+   * One more picture. Returns { fields, result, firm }; firm: clear enough to act on.
+   * sure: this picture alone can be trusted.
+   */
+  add(fields, sure = false) {
+    if (!this.ticket) {
+      const all = this.tracker.add(fields, sure);
+      const answer = this.answer(all, sure);
+      if (!answer.result.needsCard) return answer;
+      const known = answer.firm;
+      if (known) {
+        this.ticket = all;
+        this.last = '';
+      }
+      return { ...answer, firm: known };
+    }
+
+    // Once answered, another card (or one after "No Fourthcard") is a new passenger's as well.
+    const old = this.settled?.fields;
+    const next = differ(TICKET, fields, this.ticket) || (old && (differ(CARD, fields, old) || (old.noCard && !!fields.card)));
+    if (next) {
+      // Another ticket, not a misread: it was sure, or two pictures say so.
+      if (sure || ++this.others >= 2) {
+        this.reset();
+        return this.add(fields, sure);
+      }
+      return this.now();
+    }
+    this.others = 0;
+
+    if (this.settled) {
+      this.empty = Object.keys(fields).length ? 0 : this.empty + 1;
+      if (this.empty < 2) return this.settled;
+      this.reset();
+      return this.add(fields, sure);
+    }
+
+    const { card, cardUntil } = fields;
+    if (card || cardUntil) this.cards.add({ ...(card && { card }), ...(cardUntil && { cardUntil }) }, sure);
+    const answer = this.now(sure);
+    if (answer.firm && ['valid', 'invalid'].includes(answer.result.status)) this.settled = answer;
+    return answer;
+  }
+
+  /** The passenger has none. */
+  noCard() {
+    if (!this.wantsCard) return null;
+    const fields = { ...this.ticket, noCard: true };
+    this.settled = { fields, result: this.judge(fields), firm: true };
+    return this.settled;
+  }
+
+  /** The answer again, after something it depends on has changed. */
+  again() {
+    if (this.settled) this.settled = { ...this.settled, result: this.judge(this.settled.fields) };
+    if (this.ticket) return this.now();
+    return { fields: this.tracker.fields, result: this.judge(this.tracker.fields), firm: true };
+  }
+
+  now(sure = false) {
+    if (this.settled) return this.settled;
+    const seen = this.cards.fields;
+    return this.answer(seen.card ? { ...this.ticket, ...seen } : this.ticket, sure);
+  }
+
+  /** A clear picture counts at once; otherwise two in a row must agree. */
+  answer(fields, sure) {
+    const result = this.judge(fields);
+    const signature = JSON.stringify(result);
+    const plain = result.status === 'reading' || (result.status === 'check' && (!result.needsCard || !!this.ticket));
+    const firm = plain || sure || signature === this.last;
+    this.last = signature;
+    return { fields, result, firm };
+  }
+}

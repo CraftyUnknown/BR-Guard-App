@@ -1,7 +1,8 @@
 import jsQR from 'jsqr';
 import { readFrame } from '../../shared/scan.js';
 import { lastDay, ticketCode } from '../../shared/sold.js';
-import { TARIFFS, TicketTracker, validateTicket } from '../../shared/ticket.js';
+import { TARIFFS, validateTicket } from '../../shared/ticket.js';
+import { TicketScan } from '../../shared/ticketscan.js';
 import { showDate, ukToday } from '../../shared/time.js';
 import { h, openDialog } from './dom.js';
 import { canvasFromFile, frameFrom, warmUp } from './ocr.js';
@@ -20,11 +21,10 @@ export function openScanner(getRoom, act, record) {
   let stream = null;
   let region = null;
   let searched = 0;
-  let photo = 0;
-  let last = '';
+  let photo = 0; // counts photos and restarts, so that a late reading can tell it is outdated
+  let loading = false; // a photo was chosen but is not on show yet
   let reported = '';
-  let lastFields = {};
-  const tracker = new TicketTracker();
+  const scan = new TicketScan(judge);
   let lookedForCode = 0;
   let sold = null; // the QR ticket on show: { code, seen, placed, box }
 
@@ -34,7 +34,11 @@ export function openScanner(getRoom, act, record) {
   const title = h('strong', {}, TITLES.reading);
   const reasons = h('p', {}, 'Starting the camera');
   const facts = h('dl.facts');
-  const verdict = h('section.verdict.reading', { 'aria-live': 'polite' }, h('div.verdict-text', {}, title, reasons), facts);
+  // Second step, for a ticket that lists a fourthcard.
+  const cameraButton = h('button', { onclick: backToCamera }, 'Scan with camera');
+  const cardStep = h('div.card-step', { hidden: true },
+    h('button.primary', { onclick: () => { const none = scan.noCard(); if (none) finish(none); } }, 'No Fourthcard'), cameraButton);
+  const verdict = h('section.verdict.reading', { 'aria-live': 'polite' }, h('div.verdict-text', {}, title, reasons), facts, cardStep);
   const tariffs = h('div.tariffs', { role: 'group', 'aria-label': 'Ticket types valid now' });
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => file.files[0] && readStill(file.files[0]) });
   const nextButton = h('button', { onclick: resume }, 'Next ticket');
@@ -63,7 +67,9 @@ export function openScanner(getRoom, act, record) {
           onclick: () => {
             panel.tariffs[key] = !panel.tariffs[key];
             drawTariffs();
-            if (!sold && Object.keys(lastFields).length) show(judge(lastFields), lastFields);
+            if (sold) return;
+            const { result, fields } = scan.again();
+            if (Object.keys(fields).length) show(result, fields);
           },
         }, label),
       ),
@@ -94,10 +100,13 @@ export function openScanner(getRoom, act, record) {
   }
 
   function show(result, fields) {
-    lastFields = fields;
-    verdict.className = `verdict ${result.status}`;
-    title.textContent = TITLES[result.status];
-    reasons.textContent = result.reasons.join('. ');
+    const step = !sold && scan.wantsCard && !!result.needsCard;
+    cardStep.hidden = !!sold || !scan.wantsCard;
+    cameraButton.hidden = still.hidden || !stream;
+    verdict.className = `verdict ${step ? 'card' : result.status}`;
+    title.textContent = step ? 'Fourthcard' : TITLES[result.status];
+    // The first reason only says that no card was seen, which is what this step is about.
+    reasons.textContent = step ? [`Now scan the ${result.needsCard} Fourthcard`, ...result.reasons.slice(1)].join('. ') : result.reasons.join('. ');
     const values = {
       type: fields.type,
       from: fields.from,
@@ -146,11 +155,12 @@ export function openScanner(getRoom, act, record) {
   function report(result, fields, fresh = false) {
     if (result.status === 'reading') reported = '';
     if (result.status === 'reading') return;
+    if (scan.wantsCard) return; // no answer before the fourthcard
     const ticket = JSON.stringify([result, fields.from, fields.to, fields.type, fields.card]);
     if (ticket === reported) return;
     record({ ...result, type: fields.type, from: fields.from, to: fields.to }, { same: reported !== '', fresh });
     reported = ticket;
-    if (result.status !== 'check' && getRoom().desktop.online) act({ type: 'scan', status: result.status });
+    if (result.status !== 'check' && getRoom().desktop.online) act({ type: 'scan', status: result.status, card: fields.noCard ? 'none' : fields.card && fields.cardUntil ? { name: fields.card, until: fields.cardUntil } : null });
   }
 
   /** Finds the QR code of a ticket sold in the app: { code, box } in picture coordinates, or null. */
@@ -175,7 +185,7 @@ export function openScanner(getRoom, act, record) {
     sold = { code, box, placed, seen: Date.now(), result: again ? sold.result : null };
     drawBoxes([box], placed, sold.result?.status === 'invalid' ? ['qr'] : []);
     if (again) return;
-    tracker.reset();
+    scan.reset();
     reported = '';
     show({ status: 'reading', reasons: ['Checking the ticket'] }, {});
     if (!act({ type: 'checkTicket', code })) sold = null;
@@ -213,10 +223,11 @@ export function openScanner(getRoom, act, record) {
 
   async function loop() {
     while (running) {
-      if (!still.hidden || video.readyState < 2 || document.hidden || !video.videoWidth) {
+      if (loading || !still.hidden || video.readyState < 2 || document.hidden || !video.videoWidth) {
         await new Promise((r) => setTimeout(r, 200));
         continue;
       }
+      const turn = photo;
       const { canvas, placed } = grab();
       // Looking for a QR code is quick, so it is done a few times a second, before reading any text.
       if (Date.now() - lookedForCode > 250) {
@@ -236,16 +247,11 @@ export function openScanner(getRoom, act, record) {
         const read = await readFrame(frameFrom(canvas), getRoom().stops, { search, region: search ? null : region, withPanel: Date.now() - panel.seenAt > 15_000 });
         if (search && !read.sure) searched = Date.now();
         if (!running) return;
-        if (!still.hidden) continue;
+        if (turn !== photo) continue;
         region = read.boxes.length ? read.region : null;
         learn(read.panel);
-        const fields = tracker.add(read.fields, read.sure);
-        const result = judge(fields);
+        const { fields, result, firm } = scan.add(read.fields, read.sure);
         drawBoxes(read.boxes, placed, result.wrong);
-        const signature = JSON.stringify(result);
-        // A clear reading counts at once; otherwise two frames in a row must agree.
-        const firm = result.status === 'reading' || result.status === 'check' || read.sure || signature === last;
-        last = signature;
         if (firm) report(result, fields);
         show(firm ? result : { status: 'reading', reasons: ['Hold steady'] }, fields);
       } catch (err) {
@@ -259,9 +265,11 @@ export function openScanner(getRoom, act, record) {
 
   async function readStill(source) {
     const turn = ++photo;
-    tracker.reset();
+    const second = scan.wantsCard; // this photo is of the fourthcard
+    if (!second) scan.reset();
     file.value = '';
-    show({ status: 'reading', reasons: ['Reading the photo'] }, {});
+    loading = true;
+    show({ status: 'reading', reasons: ['Reading the photo'] }, second ? scan.ticket : {});
     try {
       const canvas = await canvasFromFile(source);
       if (turn !== photo) return;
@@ -269,6 +277,7 @@ export function openScanner(getRoom, act, record) {
       still.height = canvas.height;
       still.getContext('2d').drawImage(canvas, 0, 0);
       still.hidden = false;
+      loading = false;
       drawBoxes([], { k: 1, x: 0, y: 0 });
       const code = findCode(canvas, 1600) ?? findCode(canvas, 700);
       if (code) {
@@ -283,25 +292,49 @@ export function openScanner(getRoom, act, record) {
       learn(read.panel);
       const view = overlay.getBoundingClientRect();
       const k = Math.min(view.width / canvas.width, view.height / canvas.height);
-      const result = judge(read.fields);
+      const { fields, result } = scan.add(read.fields, true);
       drawBoxes(read.boxes, { k, x: (view.width - canvas.width * k) / 2, y: (view.height - canvas.height * k) / 2 }, result.wrong);
       if (result.status === 'reading') result.reasons = [read.boxes.length ? `${result.reasons[0]}. Try a closer photo` : 'No ticket found in this photo'];
-      show(result, read.fields);
+      show(result, fields);
+      if (second && scan.wantsCard) reasons.textContent = 'No fourthcard found in this photo. Try another one, or use the camera.';
       reported = '';
-      report(result, read.fields, true);
+      report(result, fields, true);
     } catch (err) {
       console.error(err);
-      show({ status: 'reading', reasons: ['That photo could not be read. Try another one.'] }, {});
+      if (turn !== photo) return;
+      loading = false;
+      if (scan.wantsCard) show(scan.now().result, scan.ticket);
+      else show({ status: 'reading', reasons: ['That photo could not be read. Try another one.'] }, {});
     }
+  }
+
+  /** An answer that did not come from a picture. */
+  function finish({ fields, result }) {
+    photo++;
+    loading = false;
+    drawBoxes([], { k: 1, x: 0, y: 0 });
+    report(result, fields);
+    show(result, fields);
+  }
+
+  /** The ticket was a photo; its fourthcard may be scanned live. */
+  function backToCamera() {
+    photo++;
+    loading = false;
+    still.hidden = true;
+    region = null;
+    drawBoxes([], { k: 1, x: 0, y: 0 });
+    show(scan.now().result, scan.ticket);
   }
 
   function resume() {
     photo++;
+    loading = false;
     sold = null;
     still.hidden = true;
-    tracker.reset();
+    scan.reset();
+    reported = '';
     region = null;
-    last = '';
     drawBoxes([], { k: 1, x: 0, y: 0 });
     show({ status: 'reading', reasons: [stream ? 'Point the camera at a ticket' : 'Choose a photo of a ticket'] }, {});
   }
@@ -318,7 +351,7 @@ export function openScanner(getRoom, act, record) {
       stream = media;
       video.srcObject = media;
       await video.play();
-      if (still.hidden) reasons.textContent = 'Point the camera at a ticket';
+      if (still.hidden && !loading) reasons.textContent = 'Point the camera at a ticket';
       loop();
     } catch (err) {
       const why = err?.name === 'NotAllowedError' ? 'Camera access is blocked. Allow it in your settings' : 'No camera is available here';
