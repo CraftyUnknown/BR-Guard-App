@@ -3,10 +3,10 @@ import QRCode from 'qrcode';
 import { chooseClick, withPhone } from '../../shared/auto.js';
 import { doorNotice, DoorTracker, findDoors } from '../../shared/doors.js';
 import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
-import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
+import { findAcceptButton, findRejectButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
-import { DriveTracker, driveAreas, parseDistance, parseSignal, signalAspect, signalCorner, signalPlace, signalStep } from '../../shared/drive.js';
+import { DriveTracker, driveAreas, parseDistance, parseSignal, signalAspect, signalCorner, signalLetters, signalPlace, signalStep } from '../../shared/drive.js';
 import { DEPOTS, STATIONS } from '../../shared/network.js';
 import { describeDelay, formatTime, ukToday, zoneShift } from '../../shared/time.js';
 import { chime, unlockSound } from '../../web/src/alerts.js';
@@ -17,6 +17,7 @@ import { frameFrom, warmUp } from '../../web/src/ocr.js';
 import '../../web/src/style.css';
 import './desktop.css';
 import { readNumber } from './digits.js';
+import { readSignalName } from './signalname.js';
 
 const app = document.getElementById('app');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -176,7 +177,7 @@ function draw() {
     overlayPart(),
     h('section', {}, h('h2', {}, 'Click for me'),
       option('accept', 'Accept valid tickets', 'Presses “Accept Ticket”'),
-      option('reject', 'Reject invalid tickets', 'Clicks the item that is wrong'),
+      option('reject', 'Reject invalid tickets', 'Clicks the item that is wrong, then “Reject Ticket”'),
       option('smartcard', 'Scan smartcards', 'Clicks the card so its details open'),
       h('p.warning', {}, 'Automatic clicking may break Roblox’s or the game’s rules and could cost you your account. Press F8 to stop at any time. Doubtful tickets are always left to you.')),
     h('section', {}, h('h2', {}, 'When to check'),
@@ -266,6 +267,28 @@ async function look(phone) {
   return { shot, read, result, id: JSON.stringify([read.fields, result.status]) };
 }
 
+/** After the wrong item was clicked: presses "Reject Ticket" at the bottom. True once the button is gone. */
+async function pressReject() {
+  let pressed = 0;
+  for (const end = Date.now() + 5000; Date.now() < end;) {
+    await wait(350);
+    if (!config.reject || !room) return false;
+    const shot = await capture();
+    const button = findRejectButton(shot.pixels, shot.width, shot.height);
+    if (!button) {
+      if (pressed) return true;
+      continue;
+    }
+    // It may not take the first click while it is still fading in.
+    if (pressed >= 3) return false;
+    const res = await window.desktop.click(config.screen, (button.x0 + button.x1) / 2 / shot.width, (button.y0 + button.y1) / 2 / shot.height);
+    if (!res.ok) return false;
+    pressed++;
+    await wait(500);
+  }
+  return false;
+}
+
 let busy = false;
 let done = { id: null, at: 0, tries: 0 };
 let counted = null;
@@ -316,7 +339,8 @@ async function check(phone = null, manual = false, tries = 20) {
     const { box } = click;
     const res = await window.desktop.click(config.screen, (box.x0 + box.x1) / 2 / now.width, (box.y0 + box.y1) / 2 / now.height);
     done = { id: first.id, at: Date.now(), tries: same ? done.tries + 1 : 1 };
-    record(res.ok ? click.text : `Not clicked: ${res.why}`);
+    const sentOff = res.ok && click.action === 'reject' ? await pressReject() : true;
+    record(!res.ok ? `Not clicked: ${res.why}` : sentOff ? click.text : `${click.text}. Press “Reject Ticket” yourself`);
     draw();
     // A scanned smartcard opens its details: carry straight on and judge them.
     if (res.ok && click.action === 'smartcard') setTimeout(() => check(), 900);
@@ -362,17 +386,41 @@ async function followDrive() {
   const read = (rect, pass) => frame.ocr(rect, ((rect.x1 - rect.x0) * times) / unit, pass);
   const signal = async () => {
     const nameAt = (at) => ({ x0: Math.max(0, Math.round(at.x - 56 * unit)), y0: Math.max(0, Math.round(at.y - 20 * unit)), x1: Math.min(width, Math.round(at.x + 56 * unit)), y1: Math.min(height, Math.round(at.y + 42 * unit)) });
+    // Where the name was read as "AVIE0", its digits are found by their shape.
+    const spell = async (words, at) => {
+      const start = at && signalLetters(words, at);
+      const name = start && await readSignalName(canvas, start, unit, start.letters);
+      return name ? { name, distance: at.distance, x: at.x, y: start.top, h: at.h } : null;
+    };
+    // Not even the letters: the distance still tells where the name is. The size is not known exactly, so it varies.
+    const shape = async (at) => {
+      const name = at && await readSignalName(canvas, { x: at.x, y: at.y + at.h / 2 }, unit * [1, 0.95, 1.05][driveLooks % 3]);
+      return name ? { name, ...at } : null;
+    };
+    const closer = async (at) => {
+      const words = await read(nameAt(at), 'grey');
+      return parseSignal(words) ?? await spell(words, at) ?? shape(at);
+    };
     let found = null;
     const around = signalAt !== null;
-    if (around) found = parseSignal(await read(nameAt(signalAt), signalMissed % 2 ? 'light' : 'grey'), signalAt);
-    else {
+    if (around) {
+      const area = nameAt(signalAt);
+      const words = await read(area, 'grey');
+      found = parseSignal(words, signalAt);
+      if (!found) {
+        // One way of reading often gets the name and the other the distance.
+        const more = await read(area, 'light');
+        const at = signalPlace(words) ?? signalPlace(more);
+        found = parseSignal(more, signalAt) ?? await spell([...words, ...more], at) ?? await shape(at);
+      }
+    } else {
       const places = [signalCorner(unit, width, height, width, height), signalStep(anchor, unit, width, height, signalLook++), signalStep(anchor, unit, width, height, signalLook++)];
       for (const place of places) {
         if (found) break;
         // Full screen reads best in grey, a small window in light.
         const words = await read(place, place === places[0] ? 'grey' : 'light');
         const at = signalPlace(words);
-        found = parseSignal(words) ?? (at && parseSignal(await read(nameAt(at), 'grey')));
+        found = parseSignal(words) ?? (at && (await spell(words, at) ?? await closer(at)));
       }
     }
     if (!found) {

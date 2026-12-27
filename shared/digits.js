@@ -87,3 +87,16 @@ export function matchNumber(ink, width, height, templates) {
   const [first, second] = ranked;
   return first && first.score > 0.62 && first.score - (second?.score ?? 0) > 0.04 ? { n: first.n, score: first.score, second } : null;
 }
+
+/** How alike a box of one grey picture and the place moved by dx, dy in another are, -1..1. Beyond the edge it is dark. */
+export function alike(a, b, width, { x0, y0, x1, y1 }, dx = 0, dy = 0) {
+  let [n, sa, sb, ab, aa, bb] = [0, 0, 0, 0, 0, 0];
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++, n++) {
+      const u = a[y * width + x];
+      const v = x + dx < 0 || x + dx >= width ? 0 : b[(y + dy) * width + x + dx] ?? 0;
+      sa += u; sb += v; ab += u * v; aa += u * u; bb += v * v;
+    }
+  }
+  return (ab - (sa * sb) / n) / Math.sqrt((aa - (sa * sa) / n) * (bb - (sb * sb) / n) || 1);
+}

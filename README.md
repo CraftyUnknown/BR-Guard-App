@@ -153,6 +153,8 @@ With the guard's PC linked, pressing **Z** or **Y** sends the driver "Depart" fo
 2. **Scan the fourthcard**, if the ticket lists one. The app remembers the ticket meanwhile. If the passenger has none, tap **No Fourthcard**: the ticket is declined, and with *Reject invalid tickets* switched on the computer clicks the fourthcard on the ticket as the reason.
 3. **First class:** for a first class ticket ("1st") a popup asks whether the passenger is sitting in first class. **No** declines the ticket and marks the class on it.
 
+With *Reject invalid tickets* switched on, the computer clicks the wrong item and then **Reject Ticket** at the bottom.
+
 If the ticket and the fourthcard are in view together, both are checked in one go.
 
 | Result | Meaning |
