@@ -9,7 +9,7 @@ const stop = (name, time, delay = 0) => ({ name, time, delay });
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1, `${a} is not ${b}`);
 
 test('every station can be reached and is found by its written name', () => {
-  assert.equal(STATIONS.length, 67);
+  assert.equal(STATIONS.length, 68);
   for (const s of STATIONS) {
     assert.equal(findStation(s), s);
     assert.ok(route('Leaton', s, 'Regional'), s);
