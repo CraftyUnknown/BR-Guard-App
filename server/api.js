@@ -26,6 +26,8 @@ export function createApi({ rooms, accounts, plans, available = true, now = Date
   const any = new Limit(240, 60_000, now);
   const entry = new Limit(30, 15 * 60_000, now);
   const register = new Limit(8, 60 * 60_000, now);
+  // Addresses can be made up, so there is also a limit for everybody together.
+  const registerAll = new Limit(200, 60 * 60_000, now);
 
   const open = {
     board: ({ station }) => {
@@ -33,7 +35,7 @@ export function createApi({ rooms, accounts, plans, available = true, now = Date
       if (!name) throw new RoomError('unknown', 'That station is not on the map.');
       return { station: name, trains: rooms.board(name) };
     },
-    register: (body, { ip }) => { register.take(ip); return accounts.register(body); },
+    register: (body, { ip }) => { register.take(ip); registerAll.take('all'); return accounts.register(body); },
     login: (body, { ip }) => { entry.take(ip); return accounts.login(body); },
     recover: (body, { ip }) => { entry.take(ip); return accounts.recover(body); },
     leaderboard: (body, { user }) => accounts.leaderboard(user, body),

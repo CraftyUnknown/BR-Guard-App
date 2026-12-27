@@ -37,7 +37,11 @@ export function createServer({ dataFile = null, store = memoryStore(), available
   };
   rooms.onFinish = (room, rep) => {
     if (!rep.counts) return;
+    const paid = new Set();
     for (const [role, person] of Object.entries(room.trip.crew)) {
+      // One person on both seats made one trip.
+      if (paid.has(person.id)) continue;
+      paid.add(person.id);
       const points = credit(room.trip, role, room.stops, rep);
       // Someone who joined at the very end has done nothing yet.
       if (points.stations >= 2) accounts.credit(person.id, points, { ...rep, role });
