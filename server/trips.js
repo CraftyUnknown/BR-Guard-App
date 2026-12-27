@@ -20,7 +20,7 @@ export function report(room, now) {
   const planned = apart(list.at(-1).time, list[0].time);
   const count = (status) => Object.values(trip.tickets).filter((t) => t === status).length;
   return {
-    id: `${room.code}-${room.version}-${trip.started}`, at: now, service, from: list[0].name, to: list.at(-1).name,
+    id: `${room.code}-${room.version}-${trip.started}`, at: now, clockOffset: room.clockOffset, service, from: list[0].name, to: list.at(-1).name,
     stops: list.map((s) => ({ name: s.name, time: s.time, delay: s.delay, ...(Number.isInteger(s.arrived) && { arrived: s.arrived }), platform: s.platform })),
     crew: Object.fromEntries(Object.entries(trip.crew).map(([role, c]) => [role, c.name])),
     tickets: Object.fromEntries(TICKETS.map((s) => [s, count(s)])), sold: trip.sold, messages: trip.messages,

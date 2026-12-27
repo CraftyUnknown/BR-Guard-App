@@ -11,7 +11,7 @@ const knownStations = () => knownNames(store.get('stations') ?? []);
 const remember = (names) => store.set('stations', [...new Set([...names, ...(store.get('stations') ?? [])])].slice(0, 300));
 
 /** Timetable form, used both to create a room and to edit it later. */
-export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit }) {
+export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit, listable = false }) {
   let stops = initial?.stops.map((s) => ({ ...s })) ?? [];
   let next = initial?.next ?? 0;
   const service = h('select', { id: 'service', required: true },
@@ -21,6 +21,7 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
   const status = h('p.status', { role: 'status' });
   const list = h('ol.edit-stops');
   const byHand = h('button.quiet', { type: 'button', onclick: () => { review.hidden = false; stops.push({ name: '', time: null }, { name: '', time: null }); draw(); } }, 'Enter it by hand');
+  const listed = listable ? h('input', { type: 'checkbox', checked: store.get('listed') === true }) : null;
   const review = h('section', { hidden: !stops.length });
 
   const picker = (label, capture, cls = '') => {
@@ -119,7 +120,8 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
         if (clean.filter((s) => !s.pass).length < 2) return toast('Add at least two stations first.', 'bad');
         if (bad) return toast(bad.name ? `${bad.name} needs a departure time.` : 'Every station needs a name.', 'bad');
         remember(clean.map((s) => s.name));
-        onSubmit({ service: service.value, stops: clean, next });
+        if (listed) store.set('listed', listed.checked);
+        onSubmit({ service: service.value, stops: clean, next, ...(listed && { listed: listed.checked }) });
       },
     },
     h('header', {}, h('button.quiet', { type: 'button', onclick: onCancel }, 'Back'), h('h1', {}, heading)),
@@ -132,6 +134,7 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit 
     ),
     review,
     h('section', {}, h('label', { htmlFor: 'service' }, h('h2', {}, 'Service type')), service),
+    listed ? h('label.option', {}, listed, h('strong', {}, 'Show this train on departure boards'), h('span', {}, 'Anyone can then see its times and platforms at each station, without the room code or names')) : null,
     h('button.primary.wide', { type: 'submit' }, submitLabel),
   );
 }

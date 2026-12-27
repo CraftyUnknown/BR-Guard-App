@@ -30,16 +30,37 @@ export function driveAreas({ x, top, bottom }, width, height) {
 /** The signal's name and distance at the bottom right of the game, which is the corner of the screen or of its window. */
 export const signalCorner = (unit, right, bottom, width, height) => ({ x0: Math.max(0, Math.round(right - 112 * unit)), y0: Math.max(0, Math.round(bottom - 66 * unit)), x1: Math.min(width, Math.round(right)), y1: Math.min(height, Math.round(bottom)) });
 
-/** Finds "in 0.40mi" with the signal's name above it. Returns { name, distance, x, y, h } or null. */
-export function parseSignal(words) {
+/**
+ * The same in a game that does not fill the screen: right of the panel, at the height of its clock,
+ * wherever the window ends. That is wide, so each step looks at one part of it.
+ */
+export function signalStep({ x, bottom }, unit, width, height, step) {
+  const first = Math.round(x + 130 * unit);
+  const parts = Math.max(1, Math.ceil((width - first) / (80 * unit)));
+  const x0 = Math.min(width - 20, Math.round(first + (step % parts) * 80 * unit));
+  return { x0, y0: Math.max(0, Math.round(bottom - 46 * unit)), x1: Math.min(width, Math.round(x0 + 140 * unit)), y1: Math.min(height, Math.round(bottom + 22 * unit)) };
+}
+
+const distances = (segs) => segs.flatMap((s) => {
+  if (!/\d\s*(mi|yds?|ft|km|m)\W*$/i.test(s.text) || /miles/i.test(s.text)) return [];
+  const distance = parseDistance(/\bin\b/i.test(s.text) ? s.text : `in ${s.text}`);
+  return distance === null ? [] : [{ s, distance }];
+});
+
+/** Where the name should be when only the distance below it is legible; looking right there reads better. */
+export function signalPlace(words) {
+  const [found] = distances(toSegments(words));
+  return found ? { x: (found.s.x0 + found.s.x1) / 2, y: found.s.y0 - found.s.h * 1.7 } : null;
+}
+
+/** Finds "in 0.40mi" with the signal's name above it. last: what was found before; if only the name is illegible now and the distance fits, it is still that signal. Returns { name, distance, x, y, h } or null. */
+export function parseSignal(words, last = null) {
   const segs = toSegments(words);
-  for (const s of segs) {
-    if (!/\d\s*(mi|yds?|ft|km|m)\W*$/i.test(s.text) || /miles/i.test(s.text)) continue;
-    const distance = parseDistance(/\bin\b/i.test(s.text) ? s.text : `in ${s.text}`);
-    if (distance === null) continue;
+  for (const { s, distance } of distances(segs)) {
     const x = (s.x0 + s.x1) / 2;
     const above = segs.find((a) => a !== s && a.cy < s.cy && s.cy - a.cy < s.h * 3 && Math.abs((a.x0 + a.x1) / 2 - x) < s.h * 2 && /^[A-Z]{1,4}\s?\d{1,4}[A-Z]?\b/.test(a.text));
     if (above) return { name: /^[A-Z]{1,4}\s?\d{1,4}[A-Z]?/.exec(above.text)[0].replace(' ', ''), distance, x, y: above.y0, h: s.h };
+    if (last && Math.abs(x - last.x) < s.h * 2 && s.cy > last.y && s.cy - last.y < s.h * 4 && distance <= last.distance && last.distance - distance < 0.15) return { ...last, distance };
   }
   return null;
 }
@@ -128,6 +149,10 @@ export class DriveTracker {
     const nearer = (is) => (was) => is <= was + 0.02 && is >= was - moved * 1.6 - 0.03;
     this.#take('distance', distance, nearer(distance), (a, b) => b <= a + 0.02 && b >= a - moved * 1.6 - 0.03);
     this.#take('limit', limit, (was) => limit === was);
+    // Lamps that were not legible once or twice are taken as unchanged.
+    const lamps = this.values.signal;
+    this.dark = signal && !signal.aspect ? (this.dark ?? 0) + 1 : 0;
+    if (this.dark && this.dark <= 2 && lamps?.name === signal.name) signal = { ...signal, aspect: lamps.aspect };
     this.#take('signal', signal, (was) => was.name === signal.name && was.aspect === signal.aspect && nearer(signal.distance)(was.distance), (a, b) => a.name === b.name && a.aspect === b.aspect);
     return this.#judge(stop, BRAKING[timing] ?? BRAKING.normal);
   }

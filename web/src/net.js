@@ -23,6 +23,8 @@ export class Connection {
     this.handlers = handlers;
     this.seat = null;
     this.retry = 0;
+    /** Tells who is signed in, for the statistics. */
+    this.account = () => undefined;
   }
 
   /** first: a create or join message. Reconnects re-join with the token by themselves. */
@@ -44,7 +46,7 @@ export class Connection {
       return;
     }
     this.ws = ws;
-    ws.onopen = () => ws.send(JSON.stringify(this.seat ? { t: 'join', ...this.seat } : this.first));
+    ws.onopen = () => ws.send(JSON.stringify({ ...(this.seat ? { t: 'join', ...this.seat } : this.first), account: this.account() }));
     ws.onmessage = ({ data }) => {
       const msg = JSON.parse(data);
       if (msg.t === 'joined') {

@@ -1,3 +1,5 @@
+import { findConflicts } from '../../shared/conflicts.js';
+import { ASPECTS } from '../../shared/drive.js';
 import { describeDelay, formatTime, ukMinutes, untilStop, zoneShift } from '../../shared/time.js';
 import { chime } from './alerts.js';
 import { h, openDialog, store, toast } from './dom.js';
@@ -17,6 +19,7 @@ export function openDesk({ add = null, onLeave }) {
   const cards = new Map();
   const replies = new Map();
   const announced = new Set(); // messages from crews that were already shown
+  const warned = new Set(); // conflicts that were already announced
   let open = null;
   let online = false;
 
@@ -119,6 +122,12 @@ export function openDesk({ add = null, onLeave }) {
     h('div', {}, ...unread(room).map((a) => h('p', {}, h('strong', {}, `${from(a)}: `), a.text, h('small', {}, ` ${clockTime(a.at)}`)))),
     h('div.actions', {}, h('button.primary', { onclick: () => write([room.code]) }, 'Reply'), h('button', { onclick: () => seen(room.code) }, 'OK')));
 
+  /** Two trains that need one platform at the same time, within the next hour. */
+  const conflict = (c) => h('li.conflict', {},
+    h('strong', {}, `${formatTime(c.from + zoneShift())} ${c.station}, platform ${c.platform}`),
+    h('p', {}, `Trains ${numberOf(c.a)} and ${numberOf(c.b)} need it at the same time.`),
+    h('div.actions', {}, h('button', { onclick: () => write([c.a]) }, `Message ${numberOf(c.a)}`), h('button', { onclick: () => write([c.b]) }, `Message ${numberOf(c.b)}`)));
+
   function card(room, at) {
     const shift = zoneShift(room.clockOffset);
     const next = room.stops[room.next];
@@ -138,6 +147,7 @@ export function openDesk({ add = null, onLeave }) {
       open !== room.code ? null : h('div.train-more', {},
         next ? h('p', {}, `Next: ${formatTime(next.time + delay + shift)} ${next.name}${next.platform ? `, platform ${next.platform}` : ''}, ${untilStop(next, ukMinutes() + room.clockOffset, second)}`) : null,
         h('p', {}, `Room ${room.code}. `, room.online.guard && room.online.driver ? 'Guard and driver are connected.' : room.online.guard ? 'No driver connected.' : room.online.driver ? 'No guard connected.' : 'Nobody is connected.'),
+        room.signal ? h('p', {}, `Signal ahead ${room.signal.name}: ${ASPECTS[room.signal.aspect] ?? 'not legible'}`) : null,
         reply ? h('p', {}, `Driver’s last reply: ${reply.text}, ${clockTime(reply.at)}`) : null,
         told ? h('p', {}, `${from(told)} wrote: “${told.text}”, ${clockTime(told.at)}`) : null,
         last ? h('p', {}, `“${last.text}” ${seen.length === 2 ? 'seen by both' : seen.length ? `seen by the ${seen[0]}` : 'not seen yet'}`) : null,
@@ -151,14 +161,22 @@ export function openDesk({ add = null, onLeave }) {
     banner.className = online ? 'banner' : 'banner bad';
     if (!online && trains.size) banner.textContent = 'Connection lost. Reconnecting';
     const rooms = [...codes].map((c) => trains.get(c)).filter(Boolean);
-    const at = map.update(rooms.map((room) => ({ room, number: numberOf(room.code) })));
+    const now = ukMinutes();
+    const conflicts = findConflicts(rooms.map((r) => ({ ...r, id: r.code })), now).filter((c) => (c.from - now + 1440) % 1440 <= 60 || (now - c.from + 1440) % 1440 <= 15);
+    for (const c of conflicts) {
+      const key = [c.a, c.b].sort().join() + c.station + c.platform;
+      if (!warned.has(key)) chime('alert');
+      warned.add(key);
+    }
+    const clash = new Set(conflicts.flatMap((c) => [c.a, c.b]));
+    const at = map.update(rooms.map((room) => ({ room, number: numberOf(room.code), clash: clash.has(room.code) })));
     all.hidden = rooms.length < 2;
     // Rebuilt every second, so the button in use must keep the focus and a press must not be lost.
     if (list.matches(':active')) return;
     const held = [...list.querySelectorAll('button')].indexOf(document.activeElement);
     cards.clear();
     for (const room of rooms) cards.set(room.code, card(room, at.get(room.code)));
-    list.replaceChildren(...(rooms.length ? [...rooms.filter((room) => unread(room).length).map(inbox), ...cards.values()] : [h('li.hint', {}, 'No trains yet. Ask a guard or driver for their room code, or scan it from their screen.')]));
+    list.replaceChildren(...(rooms.length ? [...rooms.filter((room) => unread(room).length).map(inbox), ...conflicts.map(conflict), ...cards.values()] : [h('li.hint', {}, 'No trains yet. Ask a guard or driver for their room code, or scan it from their screen.')]));
     if (held >= 0) list.querySelectorAll('button')[held]?.focus({ preventScroll: true });
   }
 

@@ -41,7 +41,10 @@ export function inkBox(ink, width, height) {
   // Digits are all as tall as each other.
   const digits = whole.filter((p) => p.y1 - p.y0 > tall * 0.8);
   if (tall < 6 || digits.length > 3) return null;
-  return { x0: Math.min(...digits.map((p) => p.x0)), y0: Math.min(...digits.map((p) => p.y0)), x1: Math.max(...digits.map((p) => p.x1)), y1: Math.max(...digits.map((p) => p.y1)) };
+  const box = { x0: Math.min(...digits.map((p) => p.x0)), y0: Math.min(...digits.map((p) => p.y0)), x1: Math.max(...digits.map((p) => p.x1)), y1: Math.max(...digits.map((p) => p.y1)) };
+  // A digit cut off by the edge right beside the others: "76" must not be read as 7.
+  const cut = parts.some((p) => !whole.includes(p) && p.y0 < box.y1 && p.y1 > box.y0 && p.y1 - p.y0 > tall * 0.4 && Math.max(p.x0 - box.x1, box.x0 - p.x1) < tall * 0.4);
+  return cut ? null : box;
 }
 
 export const GRID = { w: 60, h: 24 };

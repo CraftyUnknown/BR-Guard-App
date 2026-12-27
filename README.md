@@ -8,7 +8,7 @@ A companion for **British Railway** on Roblox. One person is the **guard**, one 
 | --- | --- |
 | **Guard** | Send "Depart" and messages to the driver, set delays, sell tickets, check tickets with the camera |
 | **Driver** | See the next stations, times, delays and platforms, and get the guard's messages as flashing popups |
-| **Passenger** | Follow the train live, without being able to change anything |
+| **Passenger** | Follow the train live, without being able to change anything, with the information screen inside the train |
 | **Dispatcher** | See several trains on the network map and message their crews |
 | **On your PC** | Let the desktop app show the next station above the game, check tickets, send "Depart" when you press a key, or read the driver's screen |
 
@@ -25,6 +25,30 @@ It works on the website and in the Android app. The desktop app is an optional e
 7. **Next timetables:** scan them in advance with **Add the next train's timetable**. The first one starts by itself when the current train terminates.
 
 The driver answers with **Ready**, **Wait** or **Problem** at the bottom of the screen or in the guard's popup.
+
+**Before "Depart" is sent**, the app checks the doors, the signal ahead and the time. If something is wrong, it says what, and you choose **Wait** or **Depart anyway**.
+
+**Menu → Trip report** appears once a train has terminated: stations, delays, tickets and crew as a picture to share or save.
+
+## Departure board and passenger information
+
+- **Departure board** on the start screen shows all listed trains at a station for the next two hours, with platform, expected time and calling points. It also works in full screen on a second monitor.
+- A train is listed only if its crew ticks **Show this train on departure boards** when creating the room, or later in the menu. Room code and names are never shown there.
+- **Menu → Passenger information** shows the screen inside the train: destination, next station, platform and calling points.
+
+## Shift planner
+
+Plan trains for a day, scan their timetables and share the **shift code**. Everyone takes a place as guard or driver, and **Open room** starts the train with its timetable already in it. Two trains at one platform at the same time are pointed out. Taking part needs an account; looking at a shift does not.
+
+## Account, friends and leaderboard
+
+Optional: everything else works without one.
+
+- **Create one** with a name and a password. There is no e-mail address; instead you get a **recovery code**, shown once, for a forgotten password. Do not use your Roblox password.
+- **Statistics:** finished trips count while you are signed in: stations, punctuality, tickets. A trip counts if at least half of its planned time has really passed.
+- **Friends** see which train you are on and can follow it as passengers. You can switch that off in the account's settings.
+- **Leaderboard:** this week or all time, everyone or friends. You are on the public list only if you agree to it.
+- **Delete account** in the settings removes your statistics, friends and planned shifts.
 
 ## Selling tickets
 
@@ -64,6 +88,8 @@ Choose **Dispatcher** on the start screen and add trains by their room code or Q
 
 Guard and driver write back with **Message dispatcher**. The message appears at the top of the dispatcher's list with a sound, to reply or confirm. If nobody dispatches the train yet, it waits until someone does.
 
+**Conflict warning:** if two of your trains need the same platform at the same time within the next hour, including their delays, a warning appears at the top of the list with a sound, and both trains get a red ring on the map.
+
 Positions are estimated from the timetable, the delay and the next station; they are not read from the game. The crew sees "Dispatcher watching", and the dispatcher does not see messages between guard and driver.
 
 ## Server
@@ -88,6 +114,14 @@ The button on the start screen shows whether the server is online and how fast i
 With the driver's PC linked, the "Stop at …" panel sets the next station, its arrival time, delay (from the red "Expt." time), platform and clock, and skipping by time pauses. While the train stands at a station, the panel's "Depart" part gives the departure time and delay, and corrects a departure that was misread from the timetable. "Terminate at" and "Then terminate at" are read for the last station. The panel can be anywhere on the screen. Changes you make by hand stay until the panel shows something new. A station the timetable lacks is added with its time and platform; switch that off with "Add missing stations to the timetable".
 
 Above the stations, everyone in the room sees **Doors open** or **Doors closed**. This comes from the door button at the bottom of the driver's screen, or from the "Doors open" and "Close doors" notices while that button is not visible.
+
+**Platform changes:** when the panel shows another platform than before, the old one is crossed out for everyone, and guard and passengers are told.
+
+## Speed, signals and braking hint
+
+The desktop app also reads the speed, the limit below it, the next signal and the distance to the stop from the driver's screen. They appear on the driver's phone, in the desktop app and in the overlay; the guard and dispatcher see the signal.
+
+**Start braking** and **Brake now** are worked out from speed and distance, for the next stop and for red signals. Choose early, normal or late in the desktop app, or switch it all off. The hint is an estimate and does not know your train's brakes or gradients.
 
 ## Overlay
 

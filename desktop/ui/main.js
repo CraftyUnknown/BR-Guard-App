@@ -6,7 +6,7 @@ import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
 import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
-import { DriveTracker, driveAreas, parseDistance, parseSignal, signalAspect, signalCorner } from '../../shared/drive.js';
+import { DriveTracker, driveAreas, parseDistance, parseSignal, signalAspect, signalCorner, signalPlace, signalStep } from '../../shared/drive.js';
 import { DEPOTS, STATIONS } from '../../shared/network.js';
 import { describeDelay, formatTime, ukToday, zoneShift } from '../../shared/time.js';
 import { chime, unlockSound } from '../../web/src/alerts.js';
@@ -315,6 +315,8 @@ const doorTracker = new DoorTracker();
 const driveTracker = new DriveTracker();
 let anchor = null; // where the panel is, which the speedometer stands beside
 let signalAt = null; // where the signal's name was found last
+let signalMissed = 0;
+let signalLook = 0;
 let nextStop = null; // the station the train is to stop at, while under way
 let drive = null;
 let driveSent = { key: null, at: 0 };
@@ -328,18 +330,35 @@ async function followDrive() {
   const frame = frameFrom(canvas);
   const areas = driveAreas(anchor, width, height);
   const { unit } = areas;
-  const times = [2, 3][driveLooks++ % 2];
+  const times = [2.5, 3][driveLooks++ % 2];
   const read = (rect, pass) => frame.ocr(rect, ((rect.x1 - rect.x0) * times) / unit, pass);
   const signal = async () => {
-    const around = signalAt && { x0: Math.max(0, Math.round(signalAt.x - 56 * unit)), y0: Math.max(0, Math.round(signalAt.y - 12 * unit)), x1: Math.min(width, Math.round(signalAt.x + 56 * unit)), y1: Math.min(height, Math.round(signalAt.y + 42 * unit)) };
-    const found = parseSignal(await read(around ?? signalCorner(unit, width, height, width, height), 'grey'));
-    if (!found) return null;
+    const nameAt = (at) => ({ x0: Math.max(0, Math.round(at.x - 56 * unit)), y0: Math.max(0, Math.round(at.y - 20 * unit)), x1: Math.min(width, Math.round(at.x + 56 * unit)), y1: Math.min(height, Math.round(at.y + 42 * unit)) });
+    let found = null;
+    const around = signalAt !== null;
+    if (around) found = parseSignal(await read(nameAt(signalAt), signalMissed % 2 ? 'light' : 'grey'), signalAt);
+    else {
+      const places = [signalCorner(unit, width, height, width, height), signalStep(anchor, unit, width, height, signalLook++), signalStep(anchor, unit, width, height, signalLook++)];
+      for (const place of places) {
+        if (found) break;
+        // Full screen reads best in grey, a small window in light.
+        const words = await read(place, place === places[0] ? 'grey' : 'light');
+        const at = signalPlace(words);
+        found = parseSignal(words) ?? (at && parseSignal(await read(nameAt(at), 'grey')));
+      }
+    }
+    if (!found) {
+      signalMissed = around ? signalMissed + 1 : 0;
+      if (signalMissed > 3) signalAt = null;
+      return null;
+    }
+    signalMissed = 0;
     signalAt = found;
     return { name: found.name, distance: found.distance, aspect: signalAspect(pixels, width, { ...found, unit }) };
   };
   const [speed, limit, distance, next] = await Promise.all([
     areas.speed && readNumber(canvas, areas.speed, 'white'), areas.limit && readNumber(canvas, areas.limit, 'red'),
-    areas.distance ? read(areas.distance, 'light').then((words) => parseDistance(words.map((w) => w.text).join(' '))) : null, signal(),
+    areas.distance ? read(areas.distance, driveLooks % 4 < 2 ? 'light' : 'grey').then((words) => parseDistance(words.map((w) => w.text).join(' '))) : null, signal(),
   ]);
   if (!room || role !== 'cab' || !config.drive) return;
   const was = drive;

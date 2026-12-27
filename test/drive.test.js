@@ -4,7 +4,7 @@ import { Rooms } from '../server/rooms.js';
 import { CabTracker } from '../shared/cab.js';
 import { findConflicts } from '../shared/conflicts.js';
 import { departWarnings } from '../shared/depart.js';
-import { braking, DriveTracker, parseDistance, parseSignal, showDistance, signalAspect } from '../shared/drive.js';
+import { braking, DriveTracker, parseDistance, parseSignal, showDistance, signalAspect, signalPlace } from '../shared/drive.js';
 import { alertText } from '../shared/time.js';
 
 const word = (text, x0, y0, x1, y1) => ({ text, conf: 90, x0, y0, x1, y1 });
@@ -21,6 +21,12 @@ test('distances', () => {
 test('the next signal, its name and lamps', () => {
   const signal = parseSignal([word('1.5', 1932, 160, 1950, 172), word('mi', 1954, 160, 1970, 172), word('FT214', 1923, 1079, 1966, 1090), word('in', 1911, 1098, 1920, 1109), word('0.40mi', 1924, 1098, 1979, 1109)]);
   assert.deepEqual([signal.name, signal.distance, Math.round(signal.x)], ['FT214', 0.4, 1945]);
+  const nearer = [word('in', 1911, 1098, 1920, 1109), word('0.38mi', 1924, 1098, 1979, 1109)];
+  assert.equal(parseSignal(nearer), null);
+  const place = signalPlace(nearer);
+  assert.ok(Math.abs(place.x - signal.x) < 3 && Math.abs(place.y - signal.y) < 3);
+  assert.deepEqual(parseSignal(nearer, signal), { ...signal, distance: 0.38 }, 'only the name was not legible');
+  assert.equal(parseSignal(nearer, { ...signal, distance: 0.02 }), null, 'that is the next signal');
   const [width, height] = [120, 130];
   const lamps = (...colours) => {
     const px = new Uint8ClampedArray(width * height * 4).fill(70);
@@ -64,6 +70,15 @@ test('single misreadings are ignored', () => {
   at(7000, {});
   at(8000, {});
   assert.equal(at(9000, {}).speed, null, 'gone from the screen');
+});
+
+test('lamps that are illegible for a moment stay as they were', () => {
+  const t = new DriveTracker();
+  const at = (now, aspect) => t.add({ speed: 50, signal: { name: 'FT1', distance: 0.5, aspect } }, { now }).signal?.aspect;
+  at(0, 'red');
+  assert.deepEqual([at(100, 'red'), at(200, null), at(300, null), at(400, null), at(500, null)], ['red', 'red', 'red', 'red', null]);
+  at(600, 'green');
+  assert.equal(at(700, 'green'), 'green');
 });
 
 test('what the guard is warned of before departing', () => {
