@@ -1,6 +1,6 @@
 import '@fontsource-variable/overpass';
 import QRCode from 'qrcode';
-import { chooseClick, DECLINE, noTicket, sameTicket, withPhone } from '../../shared/auto.js';
+import { chooseClick, DECLINE, isOutdated, noTicket, sameTicket, waitFor, withPhone } from '../../shared/auto.js';
 import { doorNotice, DoorTracker, findDoors } from '../../shared/doors.js';
 import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
 import { findAcceptButton, findKickButton, findRejectButton, sameSpots } from '../../shared/ocr-image.js';
@@ -8,7 +8,7 @@ import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
 import { DriveTracker, driveAreas, findLamps, parseDistance, parseNamedSignal, parseSignal, signalAspect, signalCorner, signalLetters, signalPlace, signalStep } from '../../shared/drive.js';
 import { DEPOTS, STATIONS } from '../../shared/network.js';
-import { noteTariffs, tariffsNow } from '../../shared/tariffs.js';
+import { readTariffs, tariffsNow } from '../../shared/tariffs.js';
 import { describeDelay, formatTime, gameToday, zoneShift } from '../../shared/time.js';
 import { chime, unlockSound } from '../../web/src/alerts.js';
 import { driveView } from '../../web/src/drive.js';
@@ -32,7 +32,7 @@ let online = false;
 let screens = [];
 let verdict = { status: 'reading', reasons: ['No ticket checked yet'] };
 const log = [];
-const panel = { tariffs: {}, seenAt: 0, today: null, readAt: 0 };
+const panel = { tariffs: {}, doubts: {}, seenAt: 0, today: null, readAt: 0 };
 
 const anyAuto = () => config.accept || config.reject || config.smartcard;
 const remember = () => store.set('desktop', { when: config.when, follow: config.follow, add: config.add, drive: config.drive, braking: config.braking, brakeSound: config.brakeSound, danger: config.danger, signal: config.signal, overlay: config.overlay, corner: config.corner, screen: config.screen });
@@ -69,9 +69,10 @@ const connection = new Connection({
     if (msg.t === 'pair') drawPairing(msg.code);
     if (msg.t === 'desktop-result') note(msg.text);
     if (msg.t === 'decide') decided(msg);
-    if (msg.t === 'scan' && (msg.card || typeof msg.first === 'boolean')) told = { ...msg, at: Date.now() };
+    if (msg.t === 'waiting') waiting = { ...msg, at: Date.now() };
+    if (msg.t === 'scan') told = { ...msg, at: Date.now() };
     // Only the guard can tell that there is no fourthcard or who sits in first class, so that always counts.
-    if (msg.t === 'scan' && (config.when === 'phone' || msg.card === 'none' || typeof msg.first === 'boolean')) check(msg);
+    if (msg.t === 'scan' && (config.when === 'phone' || msg.card === 'none' || typeof msg.first === 'boolean')) check(told);
   },
 });
 
@@ -173,6 +174,7 @@ function draw() {
 
   const guardParts = () => [
     h(`section.result.${verdict.status}`, { role: 'status' }, h('strong', {}, { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Waiting' }[verdict.status]), h('p', {}, verdict.reasons.join('. ')),
+      holding ? h('p', {}, { card: 'Waiting for the fourthcard. Scan it with the phone, or tap “No Fourthcard” there.', class: 'Waiting for the answer about first class on the phone.', phone: 'Waiting for the phone to check the fourthcard.' }[holding]) : null,
       room.firstArea ? h('p', {}, 'Checking in first class, as set on the phone. Other tickets are declined.') : null,
       verdict.needsCard ? h('button', { onclick: () => check({ status: 'invalid', card: 'none' }, true) }, 'No Fourthcard') : null,
       verdict.needsClass ? h('div.actions', {}, h('button', { onclick: () => check({ status: 'valid', first: true }, true) }, 'In first class'), h('button', { onclick: () => check({ status: 'invalid', first: false }, true) }, 'Not in first class')) : null,
@@ -277,11 +279,10 @@ async function look(phone, picture) {
   if (!shot) return null;
   const withPanel = Date.now() - panel.seenAt > 15_000;
   const read = { ...(await readFrame(frameFrom(shot.canvas), room.stops, { withPanel, today: gameToday(panel) })), accept: shot.accept };
-  if (Object.keys(read.panel.tariffs ?? {}).length) panel.seenAt = Date.now();
+  if (Object.keys(read.panel.tariffs ?? {}).length) panel.seenAt = readTariffs(panel.tariffs, read.panel.tariffs, panel.doubts, room.clockOffset) ? 0 : Date.now();
   if (read.panel.today) Object.assign(panel, { today: read.panel.today, readAt: Date.now() });
-  noteTariffs(panel.tariffs, read.panel.tariffs);
-  if (sameTicket(phone, read.fields)) read.fields = withPhone(read.fields, phone ?? {});
-  const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, today: gameToday(panel), tariffs: tariffsNow(panel.tariffs, room.clockOffset), firstArea: room.firstArea === true });
+  if (!isOutdated(phone, closed) && sameTicket(phone, read.fields)) read.fields = withPhone(read.fields, phone ?? {});
+  const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, skippedFrom: room.skippedFrom, today: gameToday(panel), tariffs: tariffsNow(panel.tariffs, room.clockOffset), firstArea: room.firstArea === true });
   return { shot, read, result, id: JSON.stringify([read.fields, result.status]) };
 }
 
@@ -344,7 +345,7 @@ async function answer(first, { action, box, text }, now) {
   const sentOff = action === 'smartcard' || (res.ok && res.taken && (action === 'accept' || await pressReject()));
   if (sentOff && res.ok && action !== 'smartcard') {
     // Answered, so the next passenger may have the very same ticket.
-    if (!(await snap())) [done, counted, told] = [{ id: null, at: 0, tries: 0 }, null, null];
+    if (!(await snap())) [done, counted, told, closed] = [{ id: null, at: 0, tries: 0 }, null, null, Date.now()];
   }
   record(!res.ok ? `Not clicked: ${res.why}` : sentOff ? text : action === 'accept' ? 'The game did not take the click. Press “Accept Ticket” yourself' : `${text}. Press “Reject Ticket” yourself`);
   return res;
@@ -431,34 +432,41 @@ async function decided({ id, accept, reason }) {
 let busy = false;
 let done = { id: null, at: 0, tries: 0 };
 let counted = null;
-let told = null; // what the guard said about the ticket on the screen: no fourthcard, or whether in first class
+let told = null; // what the phone said about the ticket on the screen: its answer, the fourthcard, or whether in first class
+let waiting = null; // the phone's scanner is open, and what it still asks for
+let closed = 0; // when a ticket was last closed on this screen
+let shown = { key: null, since: 0 }; // the ticket on the screen
+let holding = null;
 let gone = 0;
 
 /** One full check: read, decide, make sure nothing changed, then click. phone: { status, card } as checked there. */
 async function check(phone = null, manual = false, tries = 20) {
   if (!room || role !== 'desktop') return;
-  if (phone && (phone.card === 'none' || typeof phone.first === 'boolean')) told = { ...phone, at: Date.now() };
+  // Said on this computer itself
+  if (phone && !phone.at) phone = told = { ...phone, at: Date.now() };
   if (busy) {
     // The guard's answer must not get lost behind a look that is still going on.
     if (phone && tries > 0) setTimeout(() => check(phone, manual, tries - 1), 250);
     return;
   }
-  const phoneStatus = phone?.status;
   busy = true;
   const wanted = { ...config };
   try {
     const picture = await capture();
-    const first = await look({ ...told, ...phone }, picture);
+    const first = await look(told, picture);
     if (!first) {
       if (await kickOff(picture)) return;
       // The next passenger may well have the same ticket.
       if (++gone >= 2) {
         done = { id: null, at: 0, tries: 0 };
         counted = null;
+        closed = Date.now();
+        shown = { key: null, since: 0 };
+        holding = null;
         closeQuestion();
-        if (told && (told.key || Date.now() - told.at > 3000)) told = null;
+        told = null;
       }
-      if (manual || phoneStatus) {
+      if (manual || phone) {
         verdict = { status: 'reading', reasons: ['No open ticket found on this screen'] };
         draw();
       }
@@ -467,7 +475,8 @@ async function check(phone = null, manual = false, tries = 20) {
     gone = 0;
     // What the guard said holds for that one ticket only.
     const key = JSON.stringify(['type', 'from', 'to', 'date'].map((k) => first.read.fields[k]));
-    if ((told?.key && told.key !== key) || !sameTicket(told, first.read.fields)) {
+    if (shown.key !== key) shown = { key, since: Date.now() };
+    if (told && ((told.key && told.key !== key) || isOutdated(told, closed) || !sameTicket(told, first.read.fields))) {
       told = null;
       return;
     }
@@ -482,6 +491,7 @@ async function check(phone = null, manual = false, tries = 20) {
       const { type, from, to } = first.read.fields;
       connection.act({ type: 'ticket', ticket: { ...first.result, type, from, to } });
     }
+    const phoneStatus = told?.status;
     if (asked && asked.key !== key && first.result.status !== 'reading') closeQuestion(); // another ticket
     if (phoneStatus && ['valid', 'invalid'].includes(first.result.status) && first.result.status !== phoneStatus) {
       const why = `The phone says ${phoneStatus}, the screen reads ${first.result.status}${first.result.reasons.length ? `: ${first.result.reasons[0]}` : ''}`;
@@ -494,6 +504,17 @@ async function check(phone = null, manual = false, tries = 20) {
     if (phoneStatus && phoneStatus === first.result.status) closeQuestion(); // they agree after all
     // Once it is left to the guard, the computer does not answer it by itself any more.
     if (asked?.key === key) return;
+    // The phone is still asking for the fourthcard or about first class: that comes first.
+    const wants = waitFor(waiting, { fields: first.read.fields, result: first.result, since: shown.since, closed, answered: !!phoneStatus });
+    if (holding !== wants) {
+      holding = wants;
+      draw();
+    }
+    if (wants) {
+      // It found nothing wrong with the ticket itself, so this may be misread.
+      if (wants !== 'phone' && first.result.status === 'invalid' && !first.result.wrong.every((k) => ['card', 'cardUntil', 'discount', 'class'].includes(k))) askGuard(first, key, `The phone found nothing wrong so far, the screen reads: ${first.result.reasons[0]}`);
+      return;
+    }
     // Doubtful, and no fourthcard or question about first class would settle it: two looks in a row have to say so.
     if (first.result.status === 'check' && first.read.fields.kind && !first.result.needsCard && !first.result.needsClass) {
       if (unsure !== first.id) unsure = first.id;

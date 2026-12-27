@@ -53,11 +53,27 @@ export function noTicket(words) {
 const SAME = ['type', 'from', 'to', 'date', 'until'];
 /**
  * Whether the ticket a phone has checked is the one on this screen. An older phone app does not say which it was.
- * What the guard answered by hand also counts if one part was misread; a fourthcard's name and date must be for this very ticket.
+ * The next passenger's may be much like it, so every part that both have read has to be the same.
  */
 export function sameTicket(told, fields) {
-  const other = SAME.filter((k) => told?.ticket?.[k] && fields[k] && told.ticket[k] !== fields[k]).length;
-  return other <= (told?.card?.name ? 0 : 1);
+  return !SAME.some((k) => told?.ticket?.[k] && fields[k] && told.ticket[k] !== fields[k]);
+}
+
+/**
+ * Whether word from the phone is about an earlier ticket than the one open now. told: { at, age }, when it came
+ * and for how long the phone had seen that ticket; closed: when a ticket was last closed on this screen.
+ */
+export const isOutdated = (told, closed) => Number.isFinite(told?.age) && told.at - told.age < closed - 300;
+
+/**
+ * Whether to wait for the phone before answering a ticket by itself. waiting: what the phone last said while its scanner
+ * is open, { at, wants: 'card', 'class' or null, ticket }; since: when this ticket was first seen here.
+ * Returns 'card' or 'class' if the phone is still asking for it, 'phone' if it may be about to, or null.
+ */
+export function waitFor(waiting, { fields, result, since, closed, answered }, now = Date.now()) {
+  if (!waiting || now - waiting.at > 3500 || answered) return null;
+  if (waiting.wants && !isOutdated(waiting, closed) && sameTicket(waiting, fields)) return waiting.wants;
+  return result.status === 'valid' && fields.discount && now - since < 8000 ? 'phone' : null;
 }
 
 /** The parts of a ticket that tell it from another, as sent by a phone; or null. */

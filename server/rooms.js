@@ -530,10 +530,10 @@ export class Rooms {
 
   /** Passengers do not get the messages between guard and driver. */
   view(room, role) {
-    const { code, service, stops, next, autoNext, clockOffset, skipped, version, queue } = room;
+    const { code, service, stops, next, autoNext, clockOffset, skipped, skippedFrom = null, version, queue } = room;
     const alerts = role === 'passenger' ? [] : role === 'dispatcher' ? room.alerts.filter((a) => a.from === 'dispatcher' || a.to === 'dispatcher' || a.kind === 'reply') : room.alerts;
     return {
-      code, service, stops, next, alerts, autoNext, clockOffset, skipped, version, queue,
+      code, service, stops, next, alerts, autoNext, clockOffset, skipped, skippedFrom: skipped ? skippedFrom : null, version, queue,
       terminated: next >= stops.length,
       online: { guard: !!room.online.guard, driver: !!room.online.driver, dispatcher: room.dispatchers.size > 0 },
       ...Object.fromEntries(COMPUTERS.map((c) => [c, { linked: !!room.tokens[c], online: !!room.online[c], auto: !!room.computerAuto[c] }])),

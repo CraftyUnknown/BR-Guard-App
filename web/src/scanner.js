@@ -3,7 +3,7 @@ import { readFrame } from '../../shared/scan.js';
 import { lastDay, ticketCode } from '../../shared/sold.js';
 import { TARIFFS, validateTicket } from '../../shared/ticket.js';
 import { betterShot, shotsFor, TicketScan } from '../../shared/ticketscan.js';
-import { noteTariffs, tariffsNow } from '../../shared/tariffs.js';
+import { noteTariffs, readTariffs, tariffsNow } from '../../shared/tariffs.js';
 import { gameToday, showDate } from '../../shared/time.js';
 import { h, openDialog } from './dom.js';
 import { detailsOf } from './history.js';
@@ -14,7 +14,7 @@ const TITLES = { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'S
 
 // What the game's info panel said last; kept between openings of the scanner.
 // tariffs: which ticket types it showed as good, or the guard set by hand. Else the clock decides.
-const panel = { today: null, readAt: 0, seenAt: 0, tariffs: {} };
+const panel = { today: null, readAt: 0, seenAt: 0, tariffs: {}, doubts: {} };
 
 export function openScanner(getRoom, act, record) {
   let running = true;
@@ -32,6 +32,8 @@ export function openScanner(getRoom, act, record) {
   let shownTariffs = '';
   let popup = null; // the question about first class
   let drawn = null; // the boxes on show: { boxes, placed, wrong }
+  let since = null; // when the ticket on show was first seen
+  let lastSeen = {};
   let sold = null; // the QR ticket on show: { code, seen, placed, box }
 
   const video = h('video', { playsInline: true, muted: true, autoplay: true });
@@ -53,6 +55,15 @@ export function openScanner(getRoom, act, record) {
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => file.files[0] && readStill(file.files[0]) });
   const nextButton = h('button', { onclick: resume }, 'Next ticket');
 
+  /** The linked computer waits as long as something is still asked here. */
+  function tellWaiting() {
+    if (!getRoom()?.desktop?.online || document.hidden) return;
+    const wants = sold ? null : scan.wantsCard ? 'card' : scan.wantsClass ? 'class' : null;
+    act({ type: 'scan', status: 'waiting', wants, ...(wants && seenAs(scan.now().fields)) });
+  }
+  const seenAs = ({ type, from, to, date, until }) => ({ ticket: { type, from, to, date, until }, age: since ? Date.now() - since : null });
+  const waiting = setInterval(tellWaiting, 1000);
+
   const dialog = openDialog(
     (close) => [
       h('div.view', {}, video, still, overlay),
@@ -67,6 +78,7 @@ export function openScanner(getRoom, act, record) {
     removeEventListener('ticket-checked', showSold);
     removeEventListener('room-state', followArea);
     running = false;
+    clearInterval(waiting);
     popup?.close();
     resized.disconnect();
     stream?.getTracks().forEach((t) => t.stop());
@@ -118,17 +130,18 @@ export function openScanner(getRoom, act, record) {
     if (seen.today) Object.assign(panel, { today: seen.today, readAt: Date.now() });
     if (seen.tariffs) {
       panel.seenAt = Date.now();
-      noteTariffs(panel.tariffs, seen.tariffs);
+      if (readTariffs(panel.tariffs, seen.tariffs, panel.doubts, getRoom().clockOffset)) panel.seenAt = 0;
       drawTariffs();
     }
   }
 
   function judge(fields) {
-    const { stops, next, skipped } = getRoom();
+    const { stops, next, skipped, skippedFrom } = getRoom();
     return validateTicket(fields, {
       stops,
       next,
       skipped,
+      skippedFrom,
       today: gameToday(panel),
       tariffs: good(),
       firstArea: getRoom().firstArea === true,
@@ -161,6 +174,7 @@ export function openScanner(getRoom, act, record) {
 
   /** Asks once per ticket; closing the popup leaves the same buttons below the picture. */
   function askClass(asked) {
+    if (scan.wantsCard || scan.wantsClass) tellWaiting();
     if (asked || !scan.wantsClass || popup || sold) return;
     const { from, to, type } = scan.asking.fields;
     navigator.vibrate?.(80);
@@ -196,6 +210,10 @@ export function openScanner(getRoom, act, record) {
 
   /** answer: what is known of the ticket by now, from all pictures of it. */
   function remember(canvas, { fields, boxes }, answer) {
+    const other = ['type', 'from', 'to', 'date'].some((k) => lastSeen[k] && answer[k] && lastSeen[k] !== answer[k]);
+    if (!Object.keys(answer).length) since = null;
+    else if (!since || other) since = Date.now();
+    lastSeen = { ...answer };
     if (!Object.keys(answer).length) shots = { ticket: null, card: null }; // it has gone
     const shot = { canvas, boxes, fields };
     if (fields.type || fields.from || fields.to) shots.ticket = betterShot(shots.ticket, shot, answer);
@@ -219,7 +237,7 @@ export function openScanner(getRoom, act, record) {
     }
     record(checked, { same: reported !== '', fresh, shots: pictures });
     reported = ticket;
-    if (result.status !== 'check' && getRoom().desktop.online) act({ type: 'scan', status: result.status, card: fields.noCard ? 'none' : fields.card && fields.cardUntil ? { name: fields.card, until: fields.cardUntil } : null, first: fields.inFirst, ticket: { type: fields.type, from: fields.from, to: fields.to, date: fields.date, until: fields.until } });
+    if (result.status !== 'check' && getRoom().desktop.online) act({ type: 'scan', status: result.status, card: fields.noCard ? 'none' : fields.card && fields.cardUntil ? { name: fields.card, until: fields.cardUntil } : null, first: fields.inFirst, ...seenAs(fields) });
   }
 
   /** Finds the QR code of a ticket sold in the app: { code, box } in picture coordinates, or null. */

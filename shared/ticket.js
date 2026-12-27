@@ -86,6 +86,27 @@ const inOrder = (code, name) => {
 };
 
 /**
+ * The station meant by what is written on a ticket, or null. names: those of this train, which come first.
+ * Of a long name one word may be missing: "Silverton", or "Iverton", can only be Avonhill Silverton.
+ * code: its three letters, if they are on the ticket.
+ */
+export function stationNamed(text, names, code = null) {
+  const all = [...new Set([...names, ...STATIONS])];
+  const near = bestMatch(text, names, 0.72);
+  const known = bestMatch(text, STATIONS, 0.8);
+  // A station that is spelt just like this is that one, and no other of this train.
+  if (near || known) return near && (!known || similarity(text, near) >= similarity(text, known)) ? near : known;
+  const part = letters(text);
+  if (part.length < 5) return null;
+  const fits = all.filter((n) => {
+    const l = letters(n);
+    if (!/[ -]/.test(n) || l.length <= part.length + 2 || (code && !inOrder(code, n))) return false;
+    return similarity(l.slice(-part.length), part) >= 0.8 || similarity(l.slice(0, part.length), part) >= 0.8;
+  });
+  return fits.length === 1 ? fits[0] : null;
+}
+
+/**
  * The rows of a smartcard's details stand at equal distances. So a value whose label was not legible,
  * for instance above the blue strip, is known by its row.
  */
@@ -152,6 +173,7 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
   const fields = {};
   const boxes = [];
   const panel = {};
+  let blank = null; // where a fourthcard would be named, if none was read there
   // A name that is on the timetable (give or take a letter) confirms itself, however unsure the reader was.
   const mark = (key, seg) => {
     const exact = (key === 'from' || key === 'to') && names.some((n) => similarity(seg.text.replace(FROM, '').replace(TO, ''), n) > 0.87);
@@ -162,7 +184,7 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
     fields[key] = value;
     if (seg) mark(key, seg);
   };
-  const station = (text) => bestMatch(text, names, 0.72) ?? text.replace(/[^A-Za-z'&\- ]/g, '').trim();
+  const station = (text) => stationNamed(text, names) ?? text.replace(/[^A-Za-z'&\- ]/g, '').trim();
   // Held at an angle, the lines rise or fall towards their values: the labels' left edge tells by how much.
   const slope = tiltOf(words);
   const level = (a, b) => Math.abs(b.cy - a.cy - slope * ((b.x0 + b.x1 - a.x0 - a.x1) / 2));
@@ -222,7 +244,7 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
       const text = value === s ? rest : value?.text;
       if (!text || letters(text).length < 3 || findDate(text)) continue;
       // Neither a known station nor clearly read: left open, instead of a name that is on no timetable.
-      const known = bestMatch(text, names, 0.72) ?? bestMatch(text, STATIONS, 0.8);
+      const known = stationNamed(text, names);
       if (fields.kind !== 'smartcard' || known || (value.conf >= 80 && !bestMatch(text, names, 0.5))) set(key, known ?? station(text), value);
     }
   }
@@ -244,7 +266,7 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
       const at = seg ?? (key === 'from' ? left : right) ?? codes?.s;
       // Long names are shortened: "AVONHILL" above AVH is Avonhill Silverton.
       const short = seg && code && letters(seg.text).length > 4 ? names.filter((n) => inOrder(code, n) && similarity(letters(n).slice(0, letters(seg.text).length), seg.text) >= 0.8) : [];
-      const byName = seg && (bestMatch(seg.text, names, 0.72) ?? (short.length === 1 ? short[0] : null));
+      const byName = seg && ((short.length === 1 && !bestMatch(seg.text, names, 0.72) ? short[0] : null) ?? stationNamed(seg.text, names, code));
       const byCode = code ? names.filter((n) => inOrder(code, n)) : [];
       if (byName) set(key, byName, at);
       else if (byCode.length === 1 && !seg) set(key, byCode[0], at);
@@ -304,6 +326,7 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
     else if (refund) {
       const between = segs.find((s) => s.cy > cls.cy + cls.h * 0.5 && s.cy < refund.cy - refund.h * 0.4 && Math.abs(s.x0 - cls.x0) < cls.h * 1.5 && letters(s.text).length > 3);
       set('discount', between ? titleCase(between.text) : null, between);
+      if (!between) blank = { x0: cls.x0 - cls.h * 0.5, x1: cls.x1 + (cls.x1 - cls.x0) * 0.3, y0: cls.y1 + cls.h * 0.25, y1: refund.y0 - cls.h * 0.2, h: cls.h };
     }
   }
   const classLabel = fields.kind === 'smartcard' && segs.find((s) => /^class\b/i.test(s.text));
@@ -318,7 +341,12 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
     const value = letters(inline).length > 2 ? cardLabel : fields.kind === 'smartcard' ? rightOf(cardLabel) : below(cardLabel);
     const text = value === cardLabel ? inline : value?.text;
     if (text && letters(text).length > 3) set('discount', bestMatch(text, FOURTHCARDS, 0.7) ?? titleCase(text), value);
-    else set('discount', null);
+    else {
+      set('discount', null);
+      const { x0, x1, y0, y1, h } = cardLabel;
+      const w = x1 - x0;
+      blank = fields.kind === 'smartcard' ? { x0: x1 + h * 0.5, x1: x1 + w * 1.7, y0: y0 - h * 0.1, y1: y1 + h * 0.1, h } : { x0: x0 - h * 0.5, x1: x0 + w * 1.4, y0: y1 + h * 0.3, y1: y1 + h * 1.8, h };
+    }
   }
 
   if (fields.kind === 'smartcard') byRows(words, slope, { fields, boxes, set, names });
@@ -333,7 +361,7 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
     if (colour) (panel.tariffs ??= {})[tariff] = colour === 'green';
   }
 
-  return { fields, boxes, panel };
+  return { fields, boxes, panel, ...(fields.discount === null && blank?.y1 - blank?.y0 > 3 && { blank }) };
 }
 
 function titleCase(text) {
@@ -355,7 +383,7 @@ function titleCase(text) {
  * fields.oneDay: "Valid on" stands above the date, so there is no other date to wait for.
  * fields.noCard: the guard says that the passenger has none. fields.inFirst: true or false, likewise.
  */
-export function validateTicket(read, { stops: all = [], next: at = 0, skipped = false, today, returnsUntil, tariffs = {}, firstArea = false }) {
+export function validateTicket(read, { stops: all = [], next: at = 0, skipped = false, today, returnsUntil, tariffs = {}, firstArea = false, skippedFrom = null }) {
   const fields = { ...read };
   // Checked in first class itself, so there is nothing to ask.
   if (firstArea && fields.class === 'First') fields.inFirst ??= true;
@@ -405,6 +433,7 @@ export function validateTicket(read, { stops: all = [], next: at = 0, skipped = 
       // Close to a real stop but not certain: probably a misread, so a person should look.
       const close = bestMatch(name, names, 0.55);
       if (close) checks.push(`${label[0].toUpperCase()}${label.slice(1)} reads “${name}”. Is it ${close}?`);
+      else if (!all.some((s) => s.name === name) && !STATIONS.includes(name)) checks.push(`${label[0].toUpperCase()}${label.slice(1)} reads “${name}”, which is no known station`);
       else problem(key, `${name} is not on this train's timetable`);
     }
   };
@@ -412,7 +441,8 @@ export function validateTicket(read, { stops: all = [], next: at = 0, skipped = 
   place('to', 'destination');
   if (from > next) problem('from', `Boarding at ${fields.from}, which is still ahead`);
   // The clock moved on by itself, so a late train may still be on its way to that station.
-  if (skipped && to >= 0 && to === next - 1) checks.push(`${fields.to} should be behind you by the clock. Has the train left it?`);
+  const byClock = skipped && to >= 0 && to < next && (to === next - 1 || (Number.isInteger(skippedFrom) && all.findIndex((s) => s.name === fields.to) >= skippedFrom));
+  if (byClock) checks.push(`${fields.to} should be behind you by the clock. Has the train left it?`);
   else if (to >= 0 && to < next) problem('to', `${fields.to} has already been passed`);
   if (from >= 0 && to >= 0 && from >= to) problem('to', 'Wrong direction for this train');
 

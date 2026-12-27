@@ -17,6 +17,8 @@ import { Push, cleanSubscription } from './push.js';
 import { COMPUTER_OF, RoomError, Rooms } from './rooms.js';
 import { Tickets } from './tickets.js';
 
+/** For how long a phone had seen a ticket, in milliseconds. */
+const age = ({ age: ms }) => (Number.isFinite(ms) && ms >= 0 ? ms : null);
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
@@ -286,8 +288,11 @@ export function createServer({ dataFile = null, store = memoryStore(), available
         send(computer, { t: 'error', code: 'unlinked', message: `The ${role} unlinked this computer.` });
       }
       broadcast(room);
+    } else if (role === 'guard' && action?.type === 'scan' && action.status === 'waiting') {
+      // The scanner is open; it may still be asking for something, and the computer must not be faster.
+      if (computer) send(computer, { t: 'waiting', wants: ['card', 'class'].includes(action.wants) ? action.wants : null, ticket: cleanTicket(action.ticket), age: age(action) });
     } else if (role === 'guard' && action?.type === 'scan') {
-      if (computer && ['valid', 'invalid'].includes(action.status)) send(computer, { t: 'scan', status: action.status, card: cleanCard(action.card), first: typeof action.first === 'boolean' ? action.first : null, ticket: cleanTicket(action.ticket) });
+      if (computer && ['valid', 'invalid'].includes(action.status)) send(computer, { t: 'scan', status: action.status, card: cleanCard(action.card), first: typeof action.first === 'boolean' ? action.first : null, ticket: cleanTicket(action.ticket), age: age(action) });
     } else if (!mine && action?.type === 'auto') {
       room.computerAuto[role] = action.on === true;
       broadcast(room);

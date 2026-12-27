@@ -219,3 +219,21 @@ export function lightText(rgba, width, height, { radius = 14, white = false } = 
   }
   return out;
 }
+
+/**
+ * How far writing reaches from left to right in an area, in pixels; 0 with none. Tells an empty line or a
+ * dash from words that were not legible. light: white letters on dark, instead of dark ones on a card.
+ */
+export function inkWidth(rgba, width, { x0, y0, x1, y1 }, light = false) {
+  const [left, top] = [Math.max(0, Math.floor(x0)), Math.max(0, Math.floor(y0))];
+  const [right, bottom] = [Math.min(width, Math.ceil(x1)), Math.min(rgba.length / 4 / width, Math.ceil(y1))];
+  const lum = (x, y) => { const i = (y * width + x) * 4; return light ? Math.min(rgba[i], rgba[i + 1], rgba[i + 2]) : (rgba[i] + rgba[i + 1] * 2 + rgba[i + 2]) / 4; };
+  const all = [];
+  for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) all.push(lum(x, y));
+  if (!all.length) return 0;
+  const paper = all.sort((a, b) => a - b)[Math.floor(all.length * 0.7)];
+  const ink = light ? (v) => v > 200 : (v) => v < paper - 55;
+  let [first, last] = [Infinity, -Infinity];
+  for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) if (ink(lum(x, y))) [first, last] = [Math.min(first, x), Math.max(last, x)];
+  return last < first ? 0 : last - first + 1;
+}

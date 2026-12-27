@@ -1,6 +1,6 @@
 import { registerPlugin } from '@capacitor/core';
 import { locateCards } from '../../shared/locate.js';
-import { channelPass, findAcceptButton, isStruckOut, lightText, mergePasses, textColour, wordsFrom } from '../../shared/ocr-image.js';
+import { channelPass, findAcceptButton, inkWidth, isStruckOut, lightText, mergePasses, textColour, wordsFrom } from '../../shared/ocr-image.js';
 import { fillGaps, mergeStops, parseTimetable } from '../../shared/timetable.js';
 import { isApp } from './net.js';
 
@@ -47,6 +47,7 @@ export function frameFrom(canvas) {
       return (accept ??= { box: findAcceptButton(rgba(), width, height) }).box;
     },
     struck: (box) => isStruckOut(rgba(), width, box),
+    inkWidth: (rect, light) => inkWidth(rgba(), width, rect, light),
     colourOf: (box) => textColour(rgba(), width, box),
     async ocr(rect, target, pass) {
       const w = rect.x1 - rect.x0;
