@@ -47,3 +47,8 @@ test('a misspelling saved earlier does not become a station', () => {
   assert.ok(known.includes('My Own Halt') && !known.includes('Kenwod Palace'));
   assert.equal(fillStations([{ name: 'My 0wn Halt', time: 1 }], known)[0].name, 'My Own Halt');
 });
+
+test('Elmtree House lies between Fortis Green and Northcote', () => {
+  assert.deepEqual(fill('Fortis Green', 'Elmtree H0use', 'Northcote').map((s) => s.name), ['Fortis Green', 'Elmtree House', 'Northcote']);
+  assert.equal(fill('Fortis Green', '', 'Northcote')[1].name, 'Elmtree House');
+});
