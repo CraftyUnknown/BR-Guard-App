@@ -112,6 +112,11 @@ const colourOf = (r, g, b) => {
  * alone: nothing else says that there is a signal, so make sure these are lamps and not the scenery.
  */
 export function signalAspect(px, width, { x, y, unit, alone = false }) {
+  // Where two small lights stand beside them, the lamps are left of the middle. There it could be anything, so look closely.
+  return lampsAt(px, width, { x, y, unit, alone }) ?? lampsAt(px, width, { x: x - 20.5 * unit, y, unit, alone: true });
+}
+
+function lampsAt(px, width, { x, y, unit, alone }) {
   const lit = [];
   let run = null;
   let odd = false;

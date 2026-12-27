@@ -202,3 +202,21 @@ test('a name read differently each time is still one signal', () => {
   assert.deepEqual(read(['FT226', 'FT226'], 0.5).at(-1), 'FT226', 'the next one, with a similar name');
   assert.deepEqual(read(['AV350', 'AV350'], 0.4).at(-1), 'AV350');
 });
+
+test('lamps left of the name, with two small lights beside them', () => {
+  const [width, height] = [120, 130];
+  const at = { x: 60, y: 122, unit: 1 };
+  const draw = (lamps, paint = () => null) => {
+    const px = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) px.set([...(lamps.find(([cx, cy, r]) => Math.hypot(x - cx, y - cy) < r)?.[3] ?? paint(x, y) ?? [48, 48, 59]), 255], (y * width + x) * 4);
+    return signalAspect(px, width, at);
+  };
+  const [red, yellow, green, white] = [[188, 84, 91], [255, 253, 170], [64, 224, 128], [250, 250, 250]];
+  assert.equal(draw([[39, 82, 11, red]]), 'red');
+  assert.equal(draw([[39, 82, 11, red], [67, 76, 7, white], [85, 96, 7, white]]), 'red', 'the small ones lit');
+  assert.equal(draw([[39, 49, 11, yellow]]), 'yellow');
+  assert.equal(draw([[39, 49, 11, green]]), 'green');
+  assert.equal(draw([[60, 82, 10, red]]), 'red', 'in the middle as before');
+  assert.equal(draw([], (x) => (x < 45 ? red : null)), null, 'something red behind it');
+  assert.equal(draw([[67, 76, 7, white], [85, 96, 7, white]]), null);
+});
