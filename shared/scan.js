@@ -1,6 +1,6 @@
 import { mergePasses } from './ocr-image.js';
 import { findDate, parseTicket } from './ticket.js';
-import { similarity } from './text.js';
+import { similarity, toSegments } from './text.js';
 import { addDays } from './time.js';
 
 const BOTH = ['grey', 'min'];
@@ -127,29 +127,45 @@ async function confirmDates({ fields, boxes }, frame, today) {
 const DETAILS = ['type', 'from', 'to', 'date', 'class', 'discount'];
 const complete = ({ fields }) => fields.kind === 'smartcard' && DETAILS.every((k) => fields[k] !== undefined);
 
-/** Where a scanned smartcard's Ticket Details open: below its blue strip and to the right. */
+/**
+ * Where a scanned smartcard's Ticket Details open: over the card, or below it to the right.
+ * They may cover part of its blue strip, so the strip's height tells the size of the card as well.
+ */
 function detailsArea({ x0, y0, x1, y1 }, frame) {
-  const w = x1 - x0;
+  const w = Math.max(x1 - x0, (y1 - y0) * 9);
   // From close up the strip is cut off or half covered, and then its width says nothing.
-  if (x0 < frame.width * 0.02 || x1 > frame.width * 0.98) return clamp({ x0: 0, y0: y0 - w * 0.02, x1: frame.width, y1: frame.height }, frame);
-  return clamp({ x0, y0: y0 - w * 0.02, x1: x0 + w * 2.15, y1: y1 + w * 1.05 }, frame);
+  if (x0 < frame.width * 0.02 || x1 > frame.width * 0.98) return clamp({ x0: 0, y0: y0 - w * 0.6, x1: frame.width, y1: frame.height }, frame);
+  return clamp({ x0, y0: y0 - w * 0.6, x1: x0 + w * 2.05, y1: y1 + w * 1.05 }, frame);
 }
+
+/** The Ticket Details themselves. Their heading alone tells where they are and how large. */
+function detailsRegion(words, boxes, frame) {
+  const title = toSegments(words).find((t) => similarity(t.text, 'Ticket Details') >= 0.8);
+  if (!title) return cardRegion(words, boxes, frame.width, frame.height);
+  const w = title.x1 - title.x0;
+  return clamp({ x0: title.x0 - w * 1.2, y0: title.y0 - w * 0.25, x1: title.x1 + w * 1.2, y1: title.y1 + w * 1.4 }, frame);
+}
+
+const PARTS = ['Ticket', 'Details', 'From', 'Travel', 'Type', 'Class', 'Fourthcard'];
+const opened = (words) => PARTS.filter((p) => words.some((w) => w.text === p)).length >= 2;
 
 /**
  * The Ticket Details of a smartcard: white letters on a see-through panel, so there is no card to
  * find by colour. Looks for them in area, then once more from close by if something is missing.
+ * words: what was already read there.
  */
-async function readDetails(frame, stops, area) {
+async function readDetails(frame, stops, area, words = null) {
   const wide = area.x1 - area.x0;
-  const words = await frame.ocr(area, Math.min(1400, Math.max(900, wide)), 'light');
+  words ??= await frame.ocr(area, Math.min(1400, Math.max(900, wide)), 'white');
   let result = parseTicket(words, stops, frame.colourOf);
-  if (result.fields.kind !== 'smartcard') return null;
-  const region = cardRegion(words, result.boxes, frame.width, frame.height);
+  if (result.fields.kind !== 'smartcard' && !opened(words)) return null;
+  const region = detailsRegion(words, result.boxes, frame);
   if (region && !complete(result)) {
     const size = region.x1 - region.x0;
-    const closer = await frame.ocr(region, Math.min(1500, Math.max(800, size * 1.6)), 'light');
+    const closer = await frame.ocr(region, Math.min(1300, Math.max(900, size * 1.6)), 'white');
     result = parseTicket(mergePasses([closer, words]), stops, frame.colourOf);
   }
+  if (result.fields.kind !== 'smartcard') return null;
   result.fields.smartcardSeen = true;
   return { ...result, region: region && { ...region, details: true } };
 }
@@ -167,17 +183,21 @@ async function readCards(frame, stops, withPanel) {
   const jobs = cards.map((c) => {
     const w = c.x1 - c.x0;
     if (c.kind === 'smartcard') {
-      return frame.ocr(detailsArea(c, frame), 1200, 'light');
+      return frame.ocr(detailsArea(c, frame), 1200, 'white');
     }
     const wide = w > (c.y1 - c.y0) * 1.2;
     const pad = w * (wide ? 0.1 : 0.02); // the header of a wide ticket is missed when cut too close
     return frame.ocr(clamp({ x0: c.x0 - pad, y0: c.y0 - pad, x1: c.x1 + pad, y1: c.y1 + pad }, frame), wide ? 900 : 850, c.bright ? 'grey' : 'min');
   });
   if (withPanel) jobs.push(readPanel(frame));
-  const result = parseTicket((await Promise.all(jobs)).flat(), stops, frame.colourOf);
+  const looks = await Promise.all(jobs);
+  const words = looks.flat();
+  const result = parseTicket(words, stops, frame.colourOf);
   const { fields } = result;
   const smartcard = cards.find((c) => c.kind === 'smartcard');
   if (smartcard) {
+    result.words = words;
+    result.opened = opened(looks[cards.indexOf(smartcard)]);
     // Its colour already gives it away, whether or not the lettering was read.
     fields.smartcardSeen = true;
     if (!fields.kind && !result.boxes.some((b) => b.key === 'smartcard')) {
@@ -203,17 +223,17 @@ async function readCards(frame, stops, withPanel) {
 export async function readFrame(frame, stops, { withPanel = true, search = true, details = true, region = null, today = null } = {}) {
   const look = async (rect, target, passes = frame.passes ?? BOTH) => mergePasses(await Promise.all(passes.map((p) => frame.ocr(rect, target, p))));
   const finish = async (result, area = null) => {
-    await fillGaps(result, result.fields.kind === 'smartcard' ? (rect, target) => look(rect, target, ['light']) : (rect, target) => look(rect, target, BOTH), stops, frame);
+    await fillGaps(result, result.fields.kind === 'smartcard' ? (rect, target) => look(rect, target, ['white']) : (rect, target) => look(rect, target, BOTH), stops, frame);
     if (today) await confirmDates(result, frame, today);
     return { ...result, region: area, sure: result.boxes.length > 0 && result.boxes.every((b) => b.conf >= 80) };
   };
 
   const quick = await readCards(frame, stops, withPanel);
   // A smartcard that is not scanned yet has no details to look for.
-  const half = quick?.fields.kind === 'smartcard' && !complete(quick);
+  const half = !!quick?.words && !complete(quick) && (quick.fields.kind === 'smartcard' || quick.opened);
   if (quick && !half) return finish(quick);
   if (half || region?.details || (details && !region)) {
-    const popup = await readDetails(frame, stops, region?.details ? region : { x0: 0, y0: 0, x1: frame.width, y1: frame.height });
+    const popup = await readDetails(frame, stops, region?.details ? region : { x0: 0, y0: 0, x1: frame.width, y1: frame.height }, half ? quick.words : null);
     if (popup) {
       const panel = quick ?? { panel: withPanel ? parseTicket(await readPanel(frame), stops, frame.colourOf).panel : {} };
       if (search && popup.fields.discount && !quick) {

@@ -1,3 +1,4 @@
+import { STATIONS } from './network.js';
 import { callsOnly } from './calls.js';
 import { HOURS_TEXT } from './tariffs.js';
 import { bestMatch, distance, letters, similarity, toSegments } from './text.js';
@@ -83,6 +84,50 @@ const inOrder = (code, name) => {
   for (const c of n) if (c === code[i]?.toLowerCase()) i++;
   return i === code.length;
 };
+
+/**
+ * The rows of a smartcard's details stand at equal distances. So a value whose label was not legible,
+ * for instance above the blue strip, is known by its row.
+ */
+function byRows(words, slope, { fields, boxes, set, names }) {
+  const rows = ['from', 'to', 'date', 'type', 'class'];
+  const labels = ['From', 'To', 'Travel', 'Type', 'Class', 'Fourthcard'];
+  // As if the picture were held straight
+  const u = (b) => (b.y0 + b.y1) / 2 - slope * ((b.x0 + b.x1) / 2);
+  const v = (b) => b.x0 + slope * ((b.y0 + b.y1) / 2);
+  const values = boxes.filter((b) => rows.includes(b.key));
+  const at = values.map((b) => [rows.indexOf(b.key), u(b)]);
+  for (const [i, label] of labels.entries()) {
+    const seen = words.filter((w) => w.text.replace(/\W/g, '') === label);
+    if (seen.length === 1) at.push([i, u(seen[0])]);
+  }
+  if (!values.length || new Set(at.map(([i]) => i)).size < 3) return;
+  // The distance most of them agree on
+  const pairs = at.flatMap(([i, y], n) => at.slice(n + 1).filter(([j]) => j !== i).map(([j, z]) => (z - y) / (j - i))).sort((a, b) => a - b);
+  const step = pairs[pairs.length >> 1];
+  const tops = at.map(([i, y]) => y - i * step).sort((a, b) => a - b);
+  const top = tops[tops.length >> 1];
+  if (!(step > 4) || at.filter(([i, y]) => Math.abs(y - i * step - top) < step * 0.3).length < 3) return;
+  const lefts = values.map(v).sort((a, b) => a - b);
+  const left = lefts[lefts.length >> 1];
+  for (const [i, key] of rows.entries()) {
+    if (fields[key] !== undefined) continue;
+    const line = words.filter((w) => Math.abs(u(w) - top - i * step) < step * 0.35 && v(w) > left - step * 0.6 && v(w) < left + step * 14).sort((a, b) => a.x0 - b.x0);
+    if (!line.length) continue;
+    const text = line.map((w) => w.text).join(' ');
+    const seg = { text, x0: line[0].x0, x1: line.at(-1).x1, y0: Math.min(...line.map((w) => w.y0)), y1: Math.max(...line.map((w) => w.y1)), conf: Math.min(...line.map((w) => w.conf ?? 100)) };
+    if (key === 'from' || key === 'to') set(key, bestMatch(text, names, 0.72) ?? bestMatch(text, STATIONS, 0.8) ?? undefined, seg);
+    else if (key === 'date') set(key, findDate(text)?.iso, seg);
+    else if (key === 'class') set(key, ['Standard', 'First'].find((c) => similarity(text, c) > 0.75), seg);
+    else {
+      const type = v(line[0]) < left + step * 0.6 ? findType(text) : null; // begins with its first word
+      if (!type) continue;
+      set(key, type.label, seg);
+      fields.tariff ??= type.tariff;
+      fields.trip ??= type.trip;
+    }
+  }
+}
 
 /** How many pixels the lines of a smartcard's details fall per pixel to the right, by the left edge of its labels; 0 if unknown. */
 function tiltOf(words) {
@@ -176,7 +221,9 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
       const value = letters(rest).length >= 3 ? s : rightOf(s);
       const text = value === s ? rest : value?.text;
       if (!text || letters(text).length < 3 || findDate(text)) continue;
-      set(key, station(text), value);
+      // Neither a known station nor clearly read: left open, instead of a name that is on no timetable.
+      const known = bestMatch(text, names, 0.72) ?? bestMatch(text, STATIONS, 0.8);
+      if (fields.kind !== 'smartcard' || known || (value.conf >= 80 && !bestMatch(text, names, 0.5))) set(key, known ?? station(text), value);
     }
   }
 
@@ -273,6 +320,8 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
     if (text && letters(text).length > 3) set('discount', bestMatch(text, FOURTHCARDS, 0.7) ?? titleCase(text), value);
     else set('discount', null);
   }
+
+  if (fields.kind === 'smartcard') byRows(words, slope, { fields, boxes, set, names });
 
   // Tariffs the info panel lists as allowed right now
   for (const s of segs) {

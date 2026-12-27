@@ -13,6 +13,16 @@ const STATIONS = ['Cuffley', 'Norrington', 'Freston Junction', 'Leaton', 'Belmon
 const stops = STATIONS.map((name) => ({ name }));
 const load = (n) => JSON.parse(readFileSync(new URL(`./fixtures/screen${n}.json`, import.meta.url)));
 
+/** What was read there when the picture was recorded. Smartcard details were recorded with another pass, and cut out a little differently. */
+function replay(reads, rect, pass) {
+  const same = reads.find((r) => r.pass === pass && r.rect === Object.values(rect).slice(0, 4).join());
+  if (same || pass !== 'white') return same.words;
+  const inside = (w) => w.x0 >= rect.x0 && w.x1 <= rect.x1 && w.y0 >= rect.y0 && w.y1 <= rect.y1;
+  const area = (x0, y0, x1, y1) => (x1 - x0) * (y1 - y0);
+  const off = (r) => Math.abs(Math.log(area(...r.rect.split(',').map(Number)) / area(rect.x0, rect.y0, rect.x1, rect.y1)));
+  return reads.filter((r) => r.pass === 'light').sort((a, b) => off(a) - off(b))[0].words.filter(inside);
+}
+
 async function scan(n, quick) {
   const { width, height, cards, accept, reads, colours } = load(n);
   let looks = 0;
@@ -25,7 +35,7 @@ async function scan(n, quick) {
       colourOf: (b) => colours.find(([c]) => c.x0 === b.x0 && c.y0 === b.y0)?.[1] ?? null,
       ocr: async (rect, _target, pass) => {
         looks++;
-        return reads.find((r) => r.pass === pass && r.rect === Object.values(rect).join()).words;
+        return replay(reads, rect, pass);
       },
     },
     stops,
@@ -116,7 +126,7 @@ test('a scanned smartcard is read from close up, where its blue strip is cut off
   // As seen by a phone's camera: soft, tilted and a little dark
   const views = JSON.parse(readFileSync(new URL('./fixtures/smartcard-close.json', import.meta.url)));
   for (const [name, { width, height, cards, reads }] of Object.entries(views)) {
-    const frame = { width, height, accept: null, cards: () => cards, colourOf: () => null, ocr: async (rect, _target, pass) => reads.find((r) => r.pass === pass && r.rect === Object.values(rect).slice(0, 4).join()).words };
+    const frame = { width, height, accept: null, cards: () => cards, colourOf: () => null, ocr: async (rect, _target, pass) => replay(reads, rect, pass) };
     const { fields } = await readFrame(frame, ['Worham', 'Marblethorpe', 'Bawtry Road'].map((n) => ({ name: n })), { search: false });
     assert.deepEqual([fields.kind, fields.type, fields.from, fields.to, fields.date, fields.class, fields.discount], ['smartcard', 'Super Off-Peak Return', 'Worham', 'Bawtry Road', '2026-12-27', 'First', null], name);
   }
@@ -125,4 +135,25 @@ test('a scanned smartcard is read from close up, where its blue strip is cut off
 test('a travel date that lost one slash is still that date', () => {
   const date = (text) => parseTicket([{ text: 'Travel', conf: 90, x0: 0, y0: 0, x1: 50, y1: 14 }, { text: 'Date', conf: 90, x0: 55, y0: 0, x1: 90, y1: 14 }, { text, conf: 90, x0: 130, y0: 0, x1: 220, y1: 14 }]).fields.date;
   assert.deepEqual(['27/12/2026', '2712/2026', '27/122026', '27122026', '9912/2026'].map(date), ['2026-12-27', '2026-12-27', '2026-12-27', undefined, undefined]);
+});
+
+test('a scanned smartcard whose details lie over its blue strip', async () => {
+  const views = JSON.parse(readFileSync(new URL('./fixtures/smartcard-strip.json', import.meta.url)));
+  assert.equal(Object.keys(views).length, 3);
+  for (const [name, { width, height, cards, reads }] of Object.entries(views)) {
+    let looks = 0;
+    const frame = { width, height, accept: null, cards: () => cards, colourOf: () => null, ocr: async (rect, _target, pass) => { looks++; return replay(reads, rect, pass); } };
+    const { fields } = await readFrame(frame, ['Hawley', 'Leaton', 'Avonhill Silverton'].map((n) => ({ name: n })), { search: false });
+    assert.deepEqual([fields.kind, fields.type, fields.from, fields.to, fields.date, fields.class, fields.discount], ['smartcard', 'Super Off-Peak Return', 'Hawley', 'Avonhill Silverton', '2026-12-27', 'Standard', null], name);
+    assert.ok(looks <= 3, `${name}: ${looks} looks`);
+  }
+});
+
+test('a value of the ticket details is known by its row when its label is not legible', () => {
+  const w = (text, x0, row, x1) => ({ text, conf: 92, x0, y0: row * 27, x1, y1: row * 27 + 16 });
+  const rows = [w('From', 0, 0, 40), w('Hawley', 130, 0, 200), w('SMAR', 0, 1, 60), w('Avonhill', 130, 1, 210), w('Silverton', 215, 1, 300), w('Travel', 0, 2, 50), w('Date', 56, 2, 100), w('27/12/2026', 130, 2, 230), w('Ticket', 0, 3, 50), w('Type', 56, 3, 100), w('Super', 130, 3, 180), w('Off-Peak', 185, 3, 260), w('Return', 265, 3, 330), w('Cless', 0, 4, 45), w('Standard', 130, 4, 215), w('Fourthcard', 0, 5, 100)];
+  const { fields } = parseTicket(rows, [{ name: 'Leaton' }]);
+  assert.deepEqual([fields.from, fields.to, fields.class], ['Hawley', 'Avonhill Silverton', 'Standard']);
+  const garbled = parseTicket(rows.map((x) => (x.text === 'Avonhill' ? { ...x, text: 'Avnhi', conf: 45 } : x.text === 'Silverton' ? { ...x, text: 'I', conf: 50 } : x.text === 'SMAR' ? { ...x, text: 'To' } : x)), [{ name: 'Avonhill Silverton' }]).fields;
+  assert.equal(garbled.to, undefined, 'read again rather than taken for a station that is not on the timetable');
 });

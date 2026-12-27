@@ -68,7 +68,7 @@ export function frameFrom(canvas) {
         ({ words } = await NativeOcr.recognize({ image: out.toDataURL('image/jpeg', 0.9).split(',')[1] }));
       } else {
         const image = c.getImageData(0, 0, out.width, out.height);
-        const grey = pass === 'light' ? lightText(image.data, out.width, out.height) : channelPass(image.data, pass);
+        const grey = pass === 'light' || pass === 'white' ? lightText(image.data, out.width, out.height, { white: pass === 'white' }) : channelPass(image.data, pass);
         for (let i = 0, p = 0; p < grey.length; i += 4, p++) image.data[i] = image.data[i + 1] = image.data[i + 2] = grey[p];
         c.putImageData(image, 0, 0);
         words = wordsFrom((await (await getPool()).addJob('recognize', out, {}, { blocks: true, text: false })).data);
