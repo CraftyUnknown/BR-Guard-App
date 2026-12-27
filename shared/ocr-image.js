@@ -180,17 +180,25 @@ export function sameSpots(a, b, boxes, seeThrough = false) {
  * For light text on a see-through panel: black where a pixel is brighter than its
  * surroundings, white elsewhere. The scene behind and around the panel then no longer matters.
  */
-export function lightText(rgba, width, height, radius = 14) {
+export function lightText(rgba, width, height, { radius = 14, white = false } = {}) {
   const lum = new Uint8Array(width * height);
   const sums = new Float64Array((width + 1) * (height + 1));
   for (let y = 0, p = 0; y < height; y++) {
     let row = 0;
     for (let x = 0; x < width; x++, p++) {
-      // The strongest channel, so that red letters count as light too
-      lum[p] = Math.max(rgba[p * 4], rgba[p * 4 + 1], rgba[p * 4 + 2]);
+      // The strongest channel, so that red letters count as light too. If all are white, the weakest
+      // tells them better from anything coloured behind them, such as the blue strip of a smartcard.
+      lum[p] = (white ? Math.min : Math.max)(rgba[p * 4], rgba[p * 4 + 1], rgba[p * 4 + 2]);
       row += lum[p];
       sums[(y + 1) * (width + 1) + x + 1] = sums[y * (width + 1) + x + 1] + row;
     }
+  }
+  // How bright white is in this picture. What stays well below it is no letter but shines through from behind.
+  let top = 255;
+  if (white) {
+    const counts = new Uint32Array(256);
+    for (const v of lum) counts[v]++;
+    for (let n = 0; top > 0 && (n += counts[top]) < lum.length * 0.01; ) top--;
   }
   const out = new Uint8Array(width * height);
   for (let y = 0, p = 0; y < height; y++) {
@@ -201,7 +209,7 @@ export function lightText(rgba, width, height, radius = 14) {
       const x1 = Math.min(width, x + radius + 1);
       const w = width + 1;
       const mean = (sums[y1 * w + x1] - sums[y0 * w + x1] - sums[y1 * w + x0] + sums[y0 * w + x0]) / ((y1 - y0) * (x1 - x0));
-      out[p] = Math.max(0, 255 - Math.max(0, lum[p] - mean - 12) * 3);
+      out[p] = Math.max(0, 255 - (white ? Math.max(0, (lum[p] - mean) / Math.max(40, top - mean) - 0.25) * 650 : Math.max(0, lum[p] - mean - 12) * 3));
     }
   }
   return out;
