@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseClick, cleanCard, withPhone } from '../shared/auto.js';
 import { noteTariffs, tariffsAt, tariffsNow } from '../shared/tariffs.js';
-import { parseTicket, TicketTracker, validateTicket } from '../shared/ticket.js';
+import { findDate, parseTicket, TicketTracker, validateTicket } from '../shared/ticket.js';
 import { TicketScan } from '../shared/ticketscan.js';
 
 const stops = ['A Town', 'B Town', 'C Town', 'D Town'].map((name) => ({ name }));
@@ -237,4 +237,27 @@ test('an e-ticket shortens long names', () => {
   const w = (text, x0, y0, h = 10) => ({ text, conf: 95, x0, y0, x1: x0 + text.length * h * 0.8, y1: y0 + h });
   const { fields } = parseTicket([w('BELMOND', 0, 0), w('GREEN', 62, 0), w('AVONHILL', 300, 0), w('BGN', 0, 14, 24), w('AVH', 306, 14, 24), w('TICKET', 0, 60), w('TYPE', 54, 60)], [{ name: 'Belmond Green' }, { name: 'Avonhill Silverton' }]);
   assert.deepEqual([fields.from, fields.to], ['Belmond Green', 'Avonhill Silverton']);
+});
+
+test('a return e-ticket "Valid on" one day needs no other date', () => {
+  const w = (text, x0, y0, x1, y1) => ({ text, conf: 90, x0, y0, x1, y1 });
+  const at = (day) => parseTicket([
+    w('27', 147, 95, 172, 111), w('DEC', 178, 95, 226, 111), w('2026', 233, 95, 295, 111), w('FTJ', 396, 95, 432, 112), w('-', 437, 103, 443, 105), w('AVH', 449, 95, 507, 112),
+    w('FRESTON', 93, 151, 163, 163), w('JUNCTION', 168, 151, 256, 163), w('AVONHILL', 329, 151, 410, 163), w('SILVERTON', 414, 151, 507, 163), w('FTJ', 94, 175, 178, 211), w('AVH', 398, 175, 506, 211),
+    w('TICKET', 93, 238, 144, 250), w('TYPE', 149, 238, 194, 250), w('ROUTE', 451, 238, 507, 250), w('Off-Peak', 93, 255, 170, 272), w('Return', 175, 255, 241, 270), w('Any', 374, 255, 405, 274), w('Permitted', 410, 255, 507, 270),
+    w('FOURTHCARD', 93, 298, 208, 310), w('—', 93, 322, 111, 324), w('VALID', 428, 298, 475, 310), w(day, 480, 298, 507, 310), w('27', 396, 316, 416, 330), w('Dec', 421, 316, 456, 330), w('2026', 462, 316, 507, 330)], about.stops).fields;
+  const about = { stops: [{ name: 'Freston Junction' }, { name: 'Avonhill Silverton' }], next: 1, today: '2026-12-27' };
+  const fields = at('ON');
+  assert.deepEqual([fields.date, fields.until, fields.type], ['2026-12-27', undefined, 'Off-Peak Return']);
+  assert.equal(validateTicket(fields, about).status, 'valid');
+  assert.deepEqual(validateTicket(fields, { ...about, today: '2026-12-28' }).wrong, ['date']);
+  assert.deepEqual(validateTicket(fields, { ...about, today: '2026-12-26' }).wrong, ['date']);
+  assert.equal(validateTicket({ ...fields, oneDay: undefined }, about).status, 'reading', 'its other date was not read yet');
+});
+
+test('dates with a letter misread', () => {
+  const read = (text) => findDate(text)?.iso;
+  for (const text of ['27 Dec 2026', '27 OEC 2026', '27 DFC 2026', '27 DEC 2O26', '27 DEC 20 26', '27DEC2026']) assert.equal(read(text), '2026-12-27', text);
+  assert.equal(read('27 JUM 2026'), undefined, 'June or July');
+  assert.equal(read('27-DEC-26'), '2026-12-27');
 });

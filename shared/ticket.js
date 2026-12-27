@@ -1,6 +1,6 @@
 import { callsOnly } from './calls.js';
 import { HOURS_TEXT } from './tariffs.js';
-import { bestMatch, letters, similarity, toSegments } from './text.js';
+import { bestMatch, distance, letters, similarity, toSegments } from './text.js';
 import { MONTHS, addDays, isoDate, showDate } from './time.js';
 
 export const TARIFFS = { anytime: 'Anytime', offpeak: 'Off-Peak', superoffpeak: 'Super Off-Peak' };
@@ -30,9 +30,16 @@ export function findDate(text) {
   // One of the two slashes is easily lost: "2712/2026"
   let m = /(\d{2})\s?\/\s?(\d{2})\s?\/\s?(\d{4})/.exec(text) ?? /(?<!\d)(\d{2})(?:(\d{2})\s?\/|\s?\/\s?(\d{2}))\s?(\d{4})(?!\d)/.exec(text)?.filter((v) => v !== undefined);
   if (m) return { iso: isoDate(+m[3], +m[2], +m[1]), style: 'slash' };
-  m = /(?<!\d)(\d{2})[\s\-.]*([A-Za-z0]{3})[\s\-.]*(\d{4}|\d{2})(?!\d)/.exec(text);
+  m = /(?<!\d)(\d{2})[\s\-.]*([A-Za-z0]{3})[\s\-.]*(2\s?[0Oo]\s?\d\s?\d|\d{4}|\d{2})(?!\d)/.exec(text);
   if (!m) return null;
-  const month = MONTHS.indexOf(m[2].toUpperCase().replace(/0/g, 'O')) + 1;
+  m[3] = m[3].replace(/\s/g, '').replace(/O/gi, '0');
+  const written = m[2].toUpperCase().replace(/0/g, 'O');
+  let month = MONTHS.indexOf(written) + 1;
+  if (!month && m[3].length === 4) {
+    // "OEC" and "DFC" can only be December, but "JUM" could be June or July.
+    const like = MONTHS.filter((name) => distance(name, written) === 1);
+    if (like.length === 1) month = MONTHS.indexOf(like[0]) + 1;
+  }
   if (!month) return null;
   const year = m[3].length === 2 ? 2000 + +m[3] : +m[3];
   return {
@@ -42,12 +49,13 @@ export function findDate(text) {
   };
 }
 
-/** What a date stands for, by the words above or left of it: 'until', 'travel' or null if they were not read. beside: only those in its line. */
+/** What a date stands for, by the words above or left of it: 'until', 'travel', 'on' ("Valid on": that day only) or null if they were not read. beside: only those in its line. */
 function dateLabel(segs, date, beside = false) {
   const means = (text) => {
     const t = letters(text);
     if (['validuntil', 'validto', 'validupto', 'expires', 'returnby'].some((l) => similarity(t, l) >= 0.75)) return 'until';
-    return ['dateoftravel', 'traveldate', 'validon'].some((l) => similarity(t, l) >= 0.75) ? 'travel' : null;
+    if (similarity(t, 'validon') >= 0.75) return 'on';
+    return ['dateoftravel', 'traveldate'].some((l) => similarity(t, l) >= 0.75) ? 'travel' : null;
   };
   const near = segs.filter((s) => s !== date && ((Math.abs(s.cy - date.cy) < date.h * 0.7 && s.x1 <= date.x0 + date.h && date.x0 - s.x1 < date.h * 12)
     || (!beside && s.cy < date.cy - date.h * 0.4 && date.y0 - s.y1 < date.h * 1.8 && s.x0 < date.x1 && s.x1 > date.x0)));
@@ -192,6 +200,7 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
     else if (label) {
       set('date', d.iso, s);
       fields.dated = true;
+      if (label === 'on') fields.oneDay = true;
     } else printed.push([d.iso, s]);
   }
   // Of two, the earlier is the day of travel.
@@ -268,6 +277,7 @@ function titleCase(text) {
  * needsClass: all else is fine, and only the guard can tell whether the passenger sits in first class.
  * fields.dated: the words "Date of Travel" were read beside the date. Paper returns say "Valid until" there instead.
  * fields.outward: the outward half of a paper return.
+ * fields.oneDay: "Valid on" stands above the date, so there is no other date to wait for.
  * fields.noCard: the guard says that the passenger has none. fields.inFirst: true or false, likewise.
  */
 export function validateTicket(read, { stops: all = [], next: at = 0, skipped = false, today, returnsUntil, tariffs = {} }) {
@@ -333,6 +343,7 @@ export function validateTicket(read, { stops: all = [], next: at = 0, skipped = 
   else if (fields.date > today) problem('date', `Not valid until ${showDate(fields.date)}`);
   else if (fields.date < today) {
     if (fields.trip === 'single' || advance) problem('date', `Dated ${showDate(fields.date)}, not today`);
+    else if (fields.oneDay) problem('date', `Only valid on ${showDate(fields.date)}, not today`);
     else if (fields.outward) problem('date', `Outward part for ${showDate(fields.date)}, not today`);
     else if (fields.trip === 'return') {
       if (addDays(fields.date, 30) < today) problem('date', `Return expired (dated ${showDate(fields.date)})`);
@@ -344,7 +355,7 @@ export function validateTicket(read, { stops: all = [], next: at = 0, skipped = 
     const limit = returnsUntil ?? addDays(today, 30);
     if (fields.until < today) problem('until', `Expired ${showDate(fields.until)}`);
     else if (fields.until > limit) problem('until', `Valid-until date is past the ${showDate(limit)} limit`);
-  } else if (fields.kind === 'eticket' && fields.trip === 'return' && !advance) missing.push('valid-until date');
+  } else if (fields.kind === 'eticket' && fields.trip === 'return' && !advance && !fields.oneDay) missing.push('valid-until date');
 
   const card = !fields.noCard && fields.card;
   if (card && fields.cardUntil && fields.cardUntil < today) problem('cardUntil', `Fourthcard expired ${showDate(fields.cardUntil)}`);
