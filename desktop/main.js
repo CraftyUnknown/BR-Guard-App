@@ -138,7 +138,7 @@ handle('listen', async (on) => {
  */
 let overlay = null;
 let overlayState = null;
-const OVERLAY = { width: 380, height: 190 };
+const OVERLAY = { width: 380, height: 300 };
 const CORNERS = ['top-left', 'top', 'top-right', 'bottom-left'];
 handle('overlay', (state) => {
   overlayState = state;

@@ -16,3 +16,4 @@
 .pairing { display: grid; gap: .7rem; justify-items: center; text-align: center; }
 .qr { width: min(280px, 80vw); border-radius: 10px; }
 .pair-code { letter-spacing: .08em; user-select: all; }
+.drive-box .drive { padding: .7rem; border: 1px solid var(--rule); border-radius: 10px; }

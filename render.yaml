@@ -12,6 +12,9 @@ services:
       # Lets the download buttons hand out the apps while the repository is private
       - key: GITHUB_TOKEN
         sync: false
+      # Address of a Postgres database. Without it, accounts are lost with every restart
+      - key: DATABASE_URL
+        sync: false
       # Signs the tickets guards sell, so that they stay valid when the server restarts
       - key: TICKET_SECRET
         generateValue: true

@@ -1,5 +1,6 @@
 import '@fontsource-variable/overpass';
 import { alertText, describeDelay, formatTime, ukMinutes, untilStop, zoneShift } from '../../shared/time.js';
+import { driveView } from '../../web/src/drive.js';
 import { h } from '../../web/src/dom.js';
 import './overlay.css';
 
@@ -17,7 +18,7 @@ function news({ room, role }) {
 
 function draw() {
   if (!state?.room) return box.replaceChildren();
-  const { room, online } = state;
+  const { room, online, drive } = state;
   const now = new Date();
   const s = room.stops[room.next];
   const delay = s?.delay ?? 0;
@@ -28,6 +29,7 @@ function draw() {
       ? h('div.next', {}, h(`strong.time${delay ? '.late' : ''}`, {}, formatTime(s.time + delay + zoneShift(room.clockOffset))), h('strong.station', {}, s.name, s.platform ? h('span.track', {}, `P${s.platform}`) : null))
       : h('div.next', {}, h('strong', {}, 'Train terminated')),
     s ? h('p.until', {}, untilStop(s, ukMinutes() + room.clockOffset, now.getSeconds())) : '',
+    (drive && Date.now() - drive.at < 6000 && driveView(drive)) || '',
     alert ? h(`p.news${alert.flash ? '.flash' : ''}`, {}, alert.text) : '',
   );
 }

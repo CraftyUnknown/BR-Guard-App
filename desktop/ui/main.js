@@ -6,18 +6,22 @@ import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
 import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
+import { DriveTracker, driveAreas, parseDistance, parseSignal, signalAspect, signalCorner } from '../../shared/drive.js';
 import { DEPOTS, STATIONS } from '../../shared/network.js';
 import { describeDelay, formatTime, ukToday, zoneShift } from '../../shared/time.js';
+import { chime, unlockSound } from '../../web/src/alerts.js';
+import { driveView } from '../../web/src/drive.js';
 import { h, store, toast } from '../../web/src/dom.js';
 import { Connection, normaliseServer, serverAddress } from '../../web/src/net.js';
 import { frameFrom, warmUp } from '../../web/src/ocr.js';
 import '../../web/src/style.css';
 import './desktop.css';
+import { readNumber } from './digits.js';
 
 const app = document.getElementById('app');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Clicking is always off after a start; only the harmless choices are remembered.
-const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', follow: true, add: true, signal: true, overlay: false, corner: 'top', screen: '', ...store.get('desktop') };
+const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', follow: true, add: true, drive: true, braking: 'normal', brakeSound: true, signal: true, overlay: false, corner: 'top', screen: '', ...store.get('desktop') };
 Object.assign(config, { accept: false, reject: false, smartcard: false });
 
 let room = null;
@@ -29,7 +33,7 @@ const log = [];
 const panel = { tariffs: {}, seenAt: 0 };
 
 const anyAuto = () => config.accept || config.reject || config.smartcard;
-const remember = () => store.set('desktop', { trigger: config.trigger, follow: config.follow, add: config.add, signal: config.signal, overlay: config.overlay, corner: config.corner, screen: config.screen });
+const remember = () => store.set('desktop', { trigger: config.trigger, follow: config.follow, add: config.add, drive: config.drive, braking: config.braking, brakeSound: config.brakeSound, signal: config.signal, overlay: config.overlay, corner: config.corner, screen: config.screen });
 
 const connection = new Connection({
   joined(seat) {
@@ -78,7 +82,7 @@ function announce() {
 
 /** Shows the next station above the game, if switched on. */
 function showOverlay() {
-  window.desktop.overlay(room && config.overlay ? { room, role, online, corner: config.corner, screen: config.screen } : null).catch(console.error);
+  window.desktop.overlay(room && config.overlay ? { room, role, online, drive: freshDrive(), corner: config.corner, screen: config.screen } : null).catch(console.error);
 }
 
 function stopClicking() {
@@ -168,6 +172,15 @@ function draw() {
       option('follow', 'Update the room from this screen', 'Reads the station, times, delay and platform from the “Stop at”, “Depart” or “Terminate at” panel, and whether the doors are open from their button. Nothing is clicked.'),
       option('add', 'Add missing stations to the timetable', 'When the panel shows a station that this room’s timetable lacks, it is added with its time and platform.'),
       screenPicker()),
+    h('section', {}, h('h2', {}, 'Speed, signal and braking'),
+      option('drive', 'Read speed, limit and signals', 'From the speedometer beside the panel and the signal at the bottom right of the game. Shown here, on the driver’s phone and in the overlay.'),
+      config.drive ? [
+        h('div.drive-box', {}, driveView(freshDrive()) ?? h('p.hint', {}, 'Nothing read yet. The panel with the next station must be visible.')),
+        h('label', {}, 'Hint “Brake”', h('select', { onchange: (e) => { config.braking = e.target.value; remember(); } },
+          ...[['early', 'Early, for gentle braking'], ['normal', 'Normal'], ['late', 'Late, for hard braking']].map(([v, t]) => h('option', { value: v, selected: v === config.braking }, t)))),
+        option('brakeSound', 'Sound with the braking hint', 'A short tone on this computer.'),
+        h('p.hint', {}, 'The hint is an estimate from speed and distance. It does not know your train’s brakes, gradients or signals it cannot see.'),
+      ] : null),
     overlayPart(),
   ];
 
@@ -299,6 +312,49 @@ let sent = { key: null, at: 0 };
 const cabTracker = new CabTracker();
 const added = new Set();
 const doorTracker = new DoorTracker();
+const driveTracker = new DriveTracker();
+let anchor = null; // where the panel is, which the speedometer stands beside
+let signalAt = null; // where the signal's name was found last
+let nextStop = null; // the station the train is to stop at, while under way
+let drive = null;
+let driveSent = { key: null, at: 0 };
+let driveLooks = 0;
+const freshDrive = () => (config.drive && drive && Date.now() - drive.at < 6000 ? drive : null);
+
+/** Reads speed, limit, signal and distance. Quick enough to be done about every second. */
+async function followDrive() {
+  if (!anchor) return;
+  const { canvas, pixels, width, height } = await capture();
+  const frame = frameFrom(canvas);
+  const areas = driveAreas(anchor, width, height);
+  const { unit } = areas;
+  const times = [2, 3][driveLooks++ % 2];
+  const read = (rect, pass) => frame.ocr(rect, ((rect.x1 - rect.x0) * times) / unit, pass);
+  const signal = async () => {
+    const around = signalAt && { x0: Math.max(0, Math.round(signalAt.x - 56 * unit)), y0: Math.max(0, Math.round(signalAt.y - 12 * unit)), x1: Math.min(width, Math.round(signalAt.x + 56 * unit)), y1: Math.min(height, Math.round(signalAt.y + 42 * unit)) };
+    const found = parseSignal(await read(around ?? signalCorner(unit, width, height, width, height), 'grey'));
+    if (!found) return null;
+    signalAt = found;
+    return { name: found.name, distance: found.distance, aspect: signalAspect(pixels, width, { ...found, unit }) };
+  };
+  const [speed, limit, distance, next] = await Promise.all([
+    areas.speed && readNumber(canvas, areas.speed, 'white'), areas.limit && readNumber(canvas, areas.limit, 'red'),
+    areas.distance ? read(areas.distance, 'light').then((words) => parseDistance(words.map((w) => w.text).join(' '))) : null, signal(),
+  ]);
+  if (!room || role !== 'cab' || !config.drive) return;
+  const was = drive;
+  const now = Date.now();
+  drive = { ...driveTracker.add({ speed: speed?.n ?? null, limit: limit?.n ?? null, distance, signal: next }, { stop: nextStop, timing: config.braking }), at: now };
+  if (drive.speed === null && drive.signal === null) drive = null;
+  if (config.brakeSound && drive?.brake && drive.brake.level > (was?.brake?.level ?? 0)) chime('soon');
+  const { at, ...told } = drive ?? {};
+  const key = JSON.stringify(told);
+  if ((key !== driveSent.key || now - driveSent.at > 3000) && (drive || driveSent.key !== '{}') && connection.act({ type: 'drive', drive: drive && told })) driveSent = { key, at: now };
+  const box = document.querySelector('.drive-box');
+  const view = driveView(freshDrive());
+  if (box && view) box.replaceChildren(view);
+  showOverlay();
+}
 let doorBox = null;
 let notices = 0;
 let doors = { open: null, at: 0 };
@@ -329,6 +385,7 @@ async function followCab() {
     const known = [...STATIONS, ...DEPOTS];
     const look = async (rect, target) => {
       const words = await frame.ocr(rect, target, 'light');
+      if (rect.x1 - rect.x0 === width) signalAt = parseSignal(words) ?? signalAt;
       const found = parseCab(words, room.stops, known);
       if (!found) return null;
       const { h: line, ...at } = found.times;
@@ -352,6 +409,9 @@ async function followCab() {
       x0: Math.max(0, Math.floor(x0 - line * 3)), y0: Math.max(0, Math.floor(y0 - line * 2)),
       x1: Math.min(width, Math.ceil(x1 + line * 3)), y1: Math.min(height, Math.ceil(y1 + line * 2)),
     };
+    if (cab?.anchor) anchor = cab.anchor;
+    // Only a stop needs braking for: not a station the train passes, nor the one it stands at.
+    if (cab) nextStop = cab.standing || cab.there || cab.passing ? null : cab.station ?? cab.unknown;
     const before = cabNote.text;
     misses = cab ? 0 : misses + 1;
     // A single look without it means little.
@@ -375,6 +435,15 @@ async function followCab() {
     draw();
   }
 }
+
+(async function watchDrive() {
+  for (;;) {
+    if (room && online && role === 'cab' && config.follow && config.drive) await followDrive().catch(console.error);
+    await wait(700);
+  }
+})();
+addEventListener('pointerdown', unlockSound);
+unlockSound();
 
 (async function watch() {
   for (;;) {

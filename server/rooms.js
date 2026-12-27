@@ -1,6 +1,10 @@
 import { randomBytes, randomInt } from 'node:crypto';
+import { findStation } from '../shared/network.js';
 import { SERVICE_TYPES } from '../shared/timetable.js';
+import { departWarnings } from '../shared/depart.js';
 import { lastCall, nextCall } from '../shared/calls.js';
+import { ASPECTS } from '../shared/drive.js';
+import { board, newTrip, report, TICKETS } from './trips.js';
 import { arrivalBefore, describeDelay, isOver, ukMinutes } from '../shared/time.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -18,6 +22,9 @@ const MAX_STOPS = 60;
 /** Seconds before departure at which the guard is told. */
 const SOON = 30;
 const CAB_FRESH = 60_000;
+/** Speed and signal are out of date much sooner. */
+const DRIVE_FRESH = 8000;
+const MAX_TICKETS = 300;
 /** Guards often signal twice; the second one must not depart the following station. */
 const SIGNAL_GAP = 30_000;
 const ROOM_TTL = 12 * 3600_000;
@@ -30,12 +37,12 @@ export class RoomError extends Error {
   }
 }
 
-const cleanText = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+export const cleanText = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const invalid = (message) => new RoomError('invalid', message);
 
 const PLATFORM = /^\d{1,2}[A-Z]?$/;
 
-function cleanTimetable({ service, stops, next }) {
+export function cleanTimetable({ service, stops, next }) {
   if (!SERVICE_TYPES.includes(service)) throw invalid('Choose a service type.');
   if (!Array.isArray(stops) || stops.length < 2 || stops.length > MAX_STOPS) throw invalid(`A timetable needs between 2 and ${MAX_STOPS} stations.`);
   const cleaned = stops.map((s) => {
@@ -58,16 +65,19 @@ export class Rooms {
     /** Called with (room, alert) whenever one is raised, and (room, version) when a queued timetable starts. */
     this.onAlert = null;
     this.onSwitch = null;
+    /** Called with (room, report) when a train has reached its last station. */
+    this.onFinish = null;
   }
 
   create(role, timetable) {
     if (!ROLES.includes(role)) throw invalid('Choose guard or driver.');
     const clean = cleanTimetable(timetable ?? {});
+    const listed = timetable.listed === true;
     if (this.rooms.size >= MAX_ROOMS) throw new RoomError('busy', 'The server is full. Try again later.');
     let code;
     do code = Array.from({ length: 5 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
     while (this.rooms.has(code));
-    const room = { code, ...clean, autoNext: true, clockOffset: 0, skipped: false, held: null, computerAuto: {}, cab: { at: 0, station: null, delay: null }, alerts: [], nextAlertId: 1, tokens: {}, version: 1, queue: [], push: {}, online: {}, passengers: new Set(), dispatchers: new Set(), touched: this.now() };
+    const room = { code, ...clean, listed, trip: newTrip(this.now(), clean.next), report: null, autoNext: true, clockOffset: 0, skipped: false, held: null, computerAuto: {}, cab: { at: 0, station: null, delay: null }, alerts: [], nextAlertId: 1, tokens: {}, version: 1, queue: [], push: {}, online: {}, passengers: new Set(), dispatchers: new Set(), touched: this.now() };
     this.rooms.set(code, room);
     return { room, token: this.#seat(room, role) };
   }
@@ -137,6 +147,7 @@ export class Rooms {
     stops.splice(index, 0, { name, time, delay: stops[Math.max(0, index - 1)].delay, platform: PLATFORM.test(platform ?? '') ? platform : null, arrival: arrivalBefore(arrival, time), pass: pass === true });
     room.touched = this.now();
     if (index < room.next) room.next++;
+    if (room.trip) for (const part of [room.trip, ...Object.values(room.trip.crew)]) if (index < part.from) part.from++;
     room.next = nextCall(stops, room.next);
     if (room.held !== null && room.held >= index) room.held++;
     for (const a of room.alerts) if (a.stop !== null && a.stop >= index) a.stop++;
@@ -158,7 +169,14 @@ export class Rooms {
     }
     for (const s of room.stops) {
       const p = platforms?.[s.name];
-      if (PLATFORM.test(p ?? '')) s.platform = p;
+      if (!PLATFORM.test(p ?? '') || p === s.platform) continue;
+      if (s.platform) {
+        // The first one is what people were told; back on it, nothing has changed after all.
+        s.platformWas ??= s.platform;
+        if (s.platformWas === p) delete s.platformWas;
+        this.#alert(room, 'driver', 'message', `Platform change: {time} ${s.name} now platform ${p}`, { time: s.time + s.delay });
+      }
+      s.platform = p;
     }
     const stop = room.stops[index];
     if (Number.isInteger(departure) && departure >= 0 && departure < 1440 && departure !== stop.time) {
@@ -188,6 +206,22 @@ export class Rooms {
     room.doors = { open: typeof open === 'boolean' ? open : null, at: this.now() };
   }
 
+  /** Speed, limit, signal and braking hint as read from the driver's screen. Returns what the driver is told; null if nothing is legible. */
+  setDrive(room, value) {
+    room.touched = this.now();
+    if (!value || typeof value !== 'object') return (room.drive = null);
+    const number = (v, max) => (typeof v === 'number' && v >= 0 && v <= max ? v : null);
+    const { signal, brake } = value;
+    const distance = number(signal?.distance, 100);
+    const drive = {
+      speed: number(value.speed, 200), limit: number(value.limit, 200), distance: number(value.distance, 100), over: value.over === true,
+      signal: distance === null ? null : { name: cleanText(signal.name, 8), distance, aspect: signal.aspect in ASPECTS ? signal.aspect : null },
+      brake: brake && [1, 2].includes(brake.level) ? { for: cleanText(brake.for, 40), level: brake.level } : null,
+    };
+    room.drive = { ...drive, at: this.now() };
+    return drive;
+  }
+
   /** The guard pressed the signal key in the game. Returns what to tell them, or null for a repeat. */
   signal(room) {
     if (this.now() - (room.departed ?? 0) < SIGNAL_GAP) return null;
@@ -200,8 +234,10 @@ export class Rooms {
     }
     const s = room.stops[index];
     if (!s || index === room.stops.length - 1) return 'Signal heard, but this is the last station';
+    // The game has already sent the signal, so this can only point out what is wrong.
+    const why = departWarnings({ ...room, ...this.#fromCab(room) }, index, ukMinutes(this.now()) + room.clockOffset, Math.floor(this.now() / 1000) % 60);
     this.act(room, 'guard', { type: 'depart', stop: index });
-    return `Driver told to depart ${s.name}`;
+    return `Driver told to depart ${s.name}${why.length ? `. Careful: ${why.join(' ')}` : ''}`;
   }
 
   #seat(room, role) {
@@ -247,6 +283,7 @@ export class Rooms {
         guardOnly();
         const text = cleanText(action.text, 200);
         if (!text) throw invalid('Write a message first.');
+        if (room.trip) room.trip.messages++;
         this.#alert(room, role, 'message', text);
         return;
       }
@@ -282,6 +319,17 @@ export class Rooms {
         room.autoNext = action.on === true;
         room.held = null;
         return;
+      case 'listed':
+        room.listed = action.on === true;
+        return;
+      case 'checked': {
+        // Tickets are judged on the guard's phone; only the result counts for the trip report.
+        guardOnly();
+        if (!TICKETS.includes(action.status) || !Number.isInteger(action.id)) throw invalid('Unknown ticket.');
+        const { tickets } = room.trip ?? {};
+        if (tickets && (action.id in tickets || Object.keys(tickets).length < MAX_TICKETS)) tickets[action.id] = action.status;
+        return;
+      }
       case 'clock': {
         if (!Number.isInteger(action.time) || action.time < 0 || action.time > 1439) throw invalid('Enter the time as 16:52.');
         room.clockOffset = ((action.time - ukMinutes(this.now()) + 720 + 1440) % 1440) - 720;
@@ -294,6 +342,7 @@ export class Rooms {
       case 'terminate':
         if (room.next >= room.stops.length) return;
         this.#moveTo(room, room.stops.length);
+        this.#finish(room);
         this.#startQueued(room);
         return;
       case 'ack': {
@@ -312,6 +361,25 @@ export class Rooms {
     room.held = null;
   }
 
+  /** Writes the trip report, once for each train. */
+  #finish(room) {
+    if (room.next < room.stops.length || !room.trip || room.trip.done) return;
+    const rep = report(room, this.now());
+    if (rep) {
+      room.report = rep;
+      this.onFinish?.(room, rep);
+    }
+    room.trip.done = true;
+  }
+
+  /** Someone sits down as guard or driver, signed in (user) or not. */
+  seated(room, role, user) {
+    if (!ROLES.includes(role)) return;
+    if (user) (room.users ??= {})[role] = { id: user.id, name: user.name };
+    else if (room.users) delete room.users[role];
+    if (room.trip) board(room.trip, role, room.users?.[role] ?? null, room.next);
+  }
+
   /** After the last station the room goes straight on to the next train, if one is waiting. */
   #startQueued(room) {
     if (room.next < room.stops.length || !room.queue.length) return;
@@ -327,6 +395,8 @@ export class Rooms {
       Object.assign(room, { service: clean.service, stops: clean.stops, alerts: room.alerts.filter((a) => !a.seen && a.kind === 'message'), departed: 0 });
       Object.assign(room.cab, { station: null, delay: null, standing: false });
       this.#moveTo(room, clean.next);
+      room.trip = newTrip(this.now(), room.next);
+      for (const role of ROLES) if (room.users?.[role]) board(room.trip, role, room.users[role], room.next);
       return;
     }
     let delay = 0;
@@ -334,6 +404,7 @@ export class Rooms {
       // A corrected name is still the same station.
       const old = room.stops.find((o) => o.name === s.name) ?? room.stops.find((o) => o.time === s.time && !clean.stops.some((c) => c.name === o.name));
       s.platform ??= old?.platform ?? null;
+      if (old?.platformWas && old.platform === s.platform) s.platformWas = old.platformWas;
       delay = old?.delay ?? delay;
       s.delay = delay;
       if (Number.isInteger(old?.arrived)) s.arrived = old.arrived;
@@ -362,6 +433,7 @@ export class Rooms {
       while (room.next <= last && isOver(room.stops[room.next], clock)) room.next = nextCall(room.stops, room.next + 1);
       if (room.next === start) continue;
       room.skipped = true;
+      this.#finish(room);
       this.#startQueued(room);
       changed.push(room);
     }
@@ -395,6 +467,36 @@ export class Rooms {
     this.onAlert?.(room, alert);
   }
 
+  /** What the driver's screen shows right now. */
+  #fromCab(room) {
+    const on = room.online.cab && room.computerAuto.cab !== false;
+    const { signal, at } = room.drive ?? {};
+    return {
+      doors: on && room.doors && this.now() - room.doors.at < CAB_FRESH ? room.doors.open : null,
+      signal: on && signal && this.now() - at < DRIVE_FRESH ? signal : null,
+    };
+  }
+
+  /** Trains that call at a station within two hours, for its departure board. No codes: a board is public. */
+  board(station) {
+    const rows = [];
+    for (const room of this.rooms.values()) {
+      if (!room.listed || room.next >= room.stops.length || !(room.online.guard || room.online.driver)) continue;
+      const clock = ukMinutes(this.now()) + room.clockOffset;
+      const index = room.stops.findIndex((s, i) => i >= room.next && !s.pass && findStation(s.name) === station);
+      const s = room.stops[index];
+      const left = s && ((((s.time + s.delay - clock + 720) % 1440) + 1440) % 1440) - 720;
+      if (!s || left > 120) continue;
+      const later = room.stops.slice(index + 1).filter((x) => !x.pass);
+      rows.push({
+        left, time: s.time, arrival: s.arrival, delay: s.delay, platform: s.platform, platformWas: s.platformWas ?? null, service: room.service, clockOffset: room.clockOffset,
+        to: later.at(-1)?.name ?? null, from: room.stops[0].name, calling: later.map((x) => ({ name: x.name, time: x.time + x.delay })),
+        here: index === room.next && room.cab.station === s.name && room.cab.standing === true && this.#cabFresh(room), next: index === room.next,
+      });
+    }
+    return rows.sort((a, b) => a.left - b.left).slice(0, 12);
+  }
+
   /** Passengers do not get the messages between guard and driver. */
   view(room, role) {
     const { code, service, stops, next, autoNext, clockOffset, skipped, version, queue } = room;
@@ -404,8 +506,9 @@ export class Rooms {
       terminated: next >= stops.length,
       online: { guard: !!room.online.guard, driver: !!room.online.driver, dispatcher: room.dispatchers.size > 0 },
       ...Object.fromEntries(COMPUTERS.map((c) => [c, { linked: !!room.tokens[c], online: !!room.online[c], auto: !!room.computerAuto[c] }])),
-      followingCab: this.#cabFresh(room),
-      doors: room.online.cab && room.computerAuto.cab !== false && room.doors && this.now() - room.doors.at < CAB_FRESH ? room.doors.open : null,
+      followingCab: this.#cabFresh(room), listed: room.listed === true,
+      ...(ROLES.includes(role ?? 'guard') && { report: room.report ?? null }),
+      ...this.#fromCab(room),
     };
   }
 
@@ -421,7 +524,7 @@ export class Rooms {
   }
 
   toJSON() {
-    return [...this.rooms.values()].map(({ online, passengers, dispatchers, ...room }) => room);
+    return [...this.rooms.values()].map(({ online, passengers, dispatchers, drive, ...room }) => room);
   }
 
   load(list) {

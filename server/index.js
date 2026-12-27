@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Downloads } from './downloads.js';
 import { PROTOCOL } from '../shared/protocol.js';
+import { Accounts } from './accounts.js';
+import { createApi } from './api.js';
+import { Plans } from './plans.js';
+import { databaseStore, fileStore, memoryStore } from './store.js';
+import { credit } from './trips.js';
 import { alertText, formatTime, shiftFor } from '../shared/time.js';
 import { Push, cleanSubscription } from './push.js';
 import { COMPUTER_OF, RoomError, Rooms } from './rooms.js';
@@ -17,18 +22,45 @@ const TYPES = {
   '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm',
 };
 
-export function createServer({ dataFile = null, now = Date.now, downloads = new Downloads({ token: process.env.GITHUB_TOKEN }), push = new Push({ file: dataFile && path.join(path.dirname(dataFile), 'push-keys.json') }), tickets = new Tickets({ file: dataFile && path.join(path.dirname(dataFile), 'tickets.json'), now }) } = {}) {
+export function createServer({ dataFile = null, store = memoryStore(), available = true, now = Date.now, downloads = new Downloads({ token: process.env.GITHUB_TOKEN }), push = new Push({ file: dataFile && path.join(path.dirname(dataFile), 'push-keys.json') }), tickets = new Tickets({ file: dataFile && path.join(path.dirname(dataFile), 'tickets.json'), now }) } = {}) {
   const rooms = new Rooms(now);
+  const accounts = new Accounts(store, now);
+  const plans = new Plans(store, rooms, now);
+  const api = createApi({ rooms, accounts, plans, available, now });
   const pairing = new Map(); // code shown as a QR on a computer -> its socket
-  if (dataFile && existsSync(dataFile)) {
+  accounts.trainOf = (id) => {
+    for (const room of rooms.rooms.values()) {
+      const role = ['guard', 'driver'].find((r) => room.users?.[r]?.id === id && room.online[r]);
+      if (role && room.next < room.stops.length) return { code: room.code, role, service: room.service, to: room.stops.at(-1).name, next: room.stops[room.next].name };
+    }
+    return null;
+  };
+  rooms.onFinish = (room, rep) => {
+    if (!rep.counts) return;
+    for (const [role, person] of Object.entries(room.trip.crew)) {
+      const points = credit(room.trip, role, room.stops, rep);
+      // Someone who joined at the very end has done nothing yet.
+      if (points.stations >= 2) accounts.credit(person.id, points, { ...rep, role });
+    }
+  };
+  // With a database, rooms are kept there too, because the disk may not last.
+  if (store.get('rooms')) rooms.load(store.get('rooms'));
+  else if (dataFile && existsSync(dataFile)) {
     try {
       rooms.load(JSON.parse(readFileSync(dataFile, 'utf8')));
     } catch (err) {
       console.error('Could not restore rooms:', err.message);
     }
   }
+  let savedRooms = null;
   const save = () => {
     tickets.save();
+    if (store.close) {
+      const text = JSON.stringify(rooms);
+      if (text !== savedRooms) store.put('rooms', JSON.parse(text));
+      savedRooms = text;
+      return;
+    }
     if (!dataFile) return;
     mkdirSync(path.dirname(dataFile), { recursive: true });
     writeFileSync(`${dataFile}.tmp`, JSON.stringify(rooms));
@@ -45,6 +77,11 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
     }
     if (pathname === '/healthz') {
       res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
+      return;
+    }
+    const call = /^\/api\/([a-z-]+)$/.exec(pathname)?.[1];
+    if (call) {
+      api(req, res, call);
       return;
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -203,6 +240,7 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
     if (role === 'passenger') return false;
     if (role === 'guard' && action?.type === 'sell') {
       const sale = tickets.sell(action.ticket);
+      if (sale && room.trip) room.trip.sold++;
       if (!sale) throw new RoomError('invalid', 'That ticket is not complete. Choose two different stations.');
       send(room.online.guard, { t: 'sold', ...sale });
       return true;
@@ -263,6 +301,12 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
     } else if (role === 'cab' && action?.type === 'doors') {
       rooms.setDoors(room, action.open);
       broadcast(room);
+    } else if (role === 'cab' && action?.type === 'drive') {
+      // About every second, so only the driver gets it at once; the rest is told when the signal changes.
+      const was = room.drive?.signal;
+      const drive = rooms.setDrive(room, action.drive);
+      if (room.online.driver) send(room.online.driver, { t: 'drive', drive });
+      if (was?.name !== drive?.signal?.name || was?.aspect !== drive?.signal?.aspect) broadcast(room);
     } else if (role === 'cab' && action?.type === 'add') {
       if (rooms.addFromCab(room, action)) broadcast(room);
     } else if (role === 'cab' && action?.type === 'cab') {
@@ -288,6 +332,8 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
         if (msg?.t === 'ping') return send(ws, { t: 'pong', protocol: PROTOCOL });
         if (msg?.t === 'create' || msg?.t === 'join') {
           const { room, token } = msg.t === 'create' ? rooms.create(msg.role, msg.timetable) : rooms.join(msg.code, msg.role, msg.token);
+          // Whoever is signed in gets this train into their statistics.
+          rooms.seated(room, msg.role, accounts.who(msg.account));
           return seat(ws, room, msg.role, token);
         }
         if (msg?.t === 'desktop') return offerPairing(ws);
@@ -322,6 +368,7 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
     }, 1000),
     setInterval(() => {
       tickets.sweep();
+      plans.sweep();
       for (const room of rooms.sweep()) {
         for (const ws of room.dispatchers) {
           ws.trains.delete(room);
@@ -336,16 +383,33 @@ export function createServer({ dataFile = null, now = Date.now, downloads = new 
     }, 15_000),
   ];
   server.on('close', () => timers.forEach(clearInterval));
-  return { server, wss, rooms, tickets, save };
+  return { server, wss, rooms, accounts, plans, tickets, save };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 8080);
-  const app = createServer({ dataFile: process.env.DATA_FILE ?? path.join(ROOT, '..', 'data', 'rooms.json') });
+  const dataFile = process.env.DATA_FILE ?? path.join(ROOT, '..', 'data', 'rooms.json');
+  let store;
+  let available = true;
+  try {
+    // Without a database, accounts go into a file. On Render that file is lost with every restart.
+    store = process.env.DATABASE_URL ? await databaseStore(process.env.DATABASE_URL) : fileStore(path.join(path.dirname(dataFile), 'accounts.json'), { lasting: !process.env.RENDER });
+  } catch (err) {
+    // Rooms still work. Nothing is written, so that no stored account is lost.
+    console.error('Accounts cannot be loaded:', err.message);
+    store = memoryStore();
+    available = false;
+  }
+  const app = createServer({ dataFile, store, available });
   app.server.listen(port, () => console.log(`BR Guard server on http://localhost:${port}`));
   for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.on(signal, () => {
-      app.save();
+    process.on(signal, async () => {
+      try {
+        app.save();
+        await store.flush();
+      } catch (err) {
+        console.error('Could not save:', err.message);
+      }
       process.exit(0);
     });
   }

@@ -352,3 +352,21 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
   body > :not(.print-only) { display: none !important; }
   .print-only { display: block; width: 48mm; margin: 0 auto; image-rendering: pixelated; }
 }
+
+/* Speed, signal and braking */
+.drive { display: grid; gap: .5rem; padding: .5rem 1rem; background: var(--panel); border-top: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+.drive-facts { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.2rem; }
+.drive b { font-weight: 800; }
+.drive small { display: block; color: var(--muted); font-size: .9rem; line-height: 1.2; }
+.speed b { font-size: 2.1rem; line-height: 1; }
+.over .speed b { color: var(--red); }
+.limit { display: grid; place-items: center; min-width: 46px; height: 46px; padding: .15rem .2rem 0; border: 5px solid #e33; border-radius: 50%; background: #fff; color: #14202c; font-weight: 800; line-height: 1; }
+.signal { display: flex; align-items: center; gap: .6rem; }
+.signal span:last-child, .to-stop { display: grid; line-height: 1.2; }
+.lamps { display: grid; gap: 3px; padding: 4px; border-radius: 9px; background: #000; min-width: 22px; min-height: 22px; }
+.lamps i { width: 14px; height: 14px; border-radius: 50%; }
+.lamps .green { background: #35e07a; }
+.lamps .yellow { background: #ffe14d; }
+.lamps .red { background: #ff3b3b; }
+.brake { padding: .5rem .8rem .4rem; border-radius: 8px; background: var(--orange); color: #14202c; font-size: 1.25rem; font-weight: 800; text-align: center; }
+.brake.hard { background: #e33; color: #fff; }
