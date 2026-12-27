@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('desktop', {
   screens: () => ipcRenderer.invoke('screens'),
   capture: (id) => ipcRenderer.invoke('capture', id),
-  click: (id, x, y) => ipcRenderer.invoke('click', id, x, y),
+  click: (id, x, y, again) => ipcRenderer.invoke('click', id, x, y, again),
   arm: (on) => ipcRenderer.invoke('arm', on),
   listen: (on) => ipcRenderer.invoke('listen', on),
   overlay: (state) => ipcRenderer.invoke('overlay', state),

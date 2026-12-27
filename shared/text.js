@@ -30,7 +30,15 @@ export function bestMatch(text, options, min = 0.75) {
 }
 
 // Logos and lines are read as one or two odd characters; they say nothing about the text.
-const confidence = (w) => (w.text.trim().length > 2 ? (w.conf ?? 100) : 100);
+// But a badly read day of a date does: 13 or 15.
+const confidence = (w) => (w.text.trim().length > 2 || (/\d/.test(w.text) && w.conf < 55) ? (w.conf ?? 100) : 100);
+
+/** In a tilted picture the box of "MAR" can reach over the "27" behind it. Still they are two words side by side, not two readings of one. */
+export function sideBySide(a, b) {
+  const [left, right] = a.x0 <= b.x0 ? [a, b] : [b, a];
+  return right.x0 > (left.x0 + left.x1) / 2 && right.x1 > left.x1 && !letterish(left.text).includes(letterish(right.text));
+}
+const letterish = (text) => text.toLowerCase().replace(/[^a-z\d]/g, '');
 
 /**
  * Joins OCR words into runs of text on the same line. Label/value columns stay separate
@@ -50,7 +58,7 @@ export function toSegments(words) {
       const lh = Math.max(last.y1 - last.y0, h);
       const gap = w.x0 - s.x1;
       const lastMid = (last.y0 + last.y1) / 2;
-      if (Math.abs(lastMid - mid) < lh * 0.5 && gap < lh * 1.1 && gap > -lh * 0.5) {
+      if (Math.abs(lastMid - mid) < lh * 0.5 && gap < lh * 1.1 && (gap > -lh * 0.5 || (s.x1 === last.x1 && sideBySide(last, w)))) {
         if (!target || s.x1 > target.x1) target = s;
       }
     }

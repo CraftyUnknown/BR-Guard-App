@@ -160,7 +160,7 @@ export class Rooms {
    * What the driver's screen shows. Only changes against the last report count, so anything
    * a person sets in between is not overwritten by the same report arriving again.
    */
-  syncCab(room, { station, delay, standing = false, platforms, arrival, departure, clock }) {
+  syncCab(room, { station, delay, standing = false, there, platforms, arrival, departure, clock }) {
     const index = room.stops.findIndex((s) => s.name === station);
     if (index < 0 || !Number.isInteger(delay) || delay < 0 || delay > 720) throw invalid('That station is not on the timetable.');
     room.touched = room.cab.at = this.now();
@@ -198,7 +198,7 @@ export class Rooms {
         this.#alert(room, 'driver', 'delay', `${describeDelay(delay)} - {time} ${station}`, { stop: index, time: room.stops[index].time + delay });
       }
     }
-    Object.assign(room.cab, { station, delay, standing: standing === true });
+    Object.assign(room.cab, { station, delay, standing: standing === true, underway: there === false && standing !== true });
   }
 
   /** Whether the train's doors are open, as the driver's screen shows it; null if it does not. */
@@ -449,8 +449,8 @@ export class Rooms {
       }
       if (!room.autoNext || room.held === room.next || (!room.online.guard && !room.online.driver && !room.passengers.size && !room.dispatchers.size)) continue;
       const last = room.stops.length - 1;
-      // The driver's own screen knows better than the clock, but it does not show the end.
-      if (this.#cabFresh(room) && room.next !== last) continue;
+      // The driver's own screen knows better than the clock. It does not show the end, but whether the train is still on its way there.
+      if (this.#cabFresh(room) && (room.next !== last || (room.cab.underway && room.cab.station === room.stops[last].name))) continue;
       const clock = ukMinutes(this.now()) + room.clockOffset;
       const start = room.next;
       // Past the last station the train has terminated.

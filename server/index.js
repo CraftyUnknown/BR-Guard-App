@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Downloads } from './downloads.js';
-import { cleanCard } from '../shared/auto.js';
+import { cleanCard, cleanTicket } from '../shared/auto.js';
 import { PROTOCOL } from '../shared/protocol.js';
 import { Accounts } from './accounts.js';
 import { createApi } from './api.js';
@@ -287,7 +287,7 @@ export function createServer({ dataFile = null, store = memoryStore(), available
       }
       broadcast(room);
     } else if (role === 'guard' && action?.type === 'scan') {
-      if (computer && ['valid', 'invalid'].includes(action.status)) send(computer, { t: 'scan', status: action.status, card: cleanCard(action.card), first: typeof action.first === 'boolean' ? action.first : null });
+      if (computer && ['valid', 'invalid'].includes(action.status)) send(computer, { t: 'scan', status: action.status, card: cleanCard(action.card), first: typeof action.first === 'boolean' ? action.first : null, ticket: cleanTicket(action.ticket) });
     } else if (!mine && action?.type === 'auto') {
       room.computerAuto[role] = action.on === true;
       broadcast(room);

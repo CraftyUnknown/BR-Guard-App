@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chooseClick } from '../shared/auto.js';
+import { chooseClick, cleanTicket, sameTicket } from '../shared/auto.js';
 import { locateCards } from '../shared/locate.js';
 import { findAcceptButton, findRejectButton, sameSpots } from '../shared/ocr-image.js';
 import { validateTicket } from '../shared/ticket.js';
@@ -87,4 +87,29 @@ test('finds the red "Reject Ticket" button at the bottom, pale or not', () => {
     const { x0, y0, x1, y1 } = findRejectButton(px, w, h);
     assert.ok(Math.abs((x0 + x1) / 2 - 1065) < 4 && Math.abs((y0 + y1) / 2 - 987) < 4);
   }
+});
+
+test('moving scenery behind a see-through panel does not make it another ticket', () => {
+  const [width, height] = [60, 20];
+  const picture = (letters, back) => {
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) pixels.set([...(letters(x, y) ? [255, 255, 255] : back), 255], (y * width + x) * 4);
+    return { pixels, width, height };
+  };
+  const spot = [{ x0: 0, y0: 0, x1: width, y1: height }];
+  const text = (x, y) => y > 5 && y < 15 && x % 8 < 3;
+  const [a, b] = [picture(text, [30, 30, 40]), picture(text, [90, 110, 100])];
+  assert.ok(!sameSpots(a, b, spot));
+  assert.ok(sameSpots(a, b, spot, true));
+  assert.ok(!sameSpots(a, picture((x, y) => text(x + 4, y), [30, 30, 40]), spot, true), 'other words');
+  assert.ok(!sameSpots(a, picture(() => false, [30, 30, 40]), spot, true), 'gone');
+});
+
+test('a fourthcard seen by the phone counts only for the same ticket', () => {
+  const ticket = cleanTicket({ type: 'Off-Peak Single', from: 'Leaton', to: 'Rowton', date: '2026-12-27', more: 1, until: 5 });
+  assert.deepEqual(ticket, { type: 'Off-Peak Single', from: 'Leaton', to: 'Rowton', date: '2026-12-27' });
+  const card = { name: 'Network', until: '2027-03-13' };
+  const other = { ...ticket, to: 'Hawley' };
+  assert.deepEqual([sameTicket({ card, ticket }, ticket), sameTicket({ card, ticket }, other), sameTicket({ card: 'none', ticket }, other), sameTicket({ card: 'none', ticket }, { ...other, from: 'Bawtry' }), sameTicket({ card }, other), sameTicket(null, other)], [true, false, true, false, true, true]);
+  assert.equal(cleanTicket('x'), null);
 });
