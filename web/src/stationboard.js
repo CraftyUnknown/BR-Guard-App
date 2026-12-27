@@ -3,6 +3,7 @@ import { isBehind } from '../../shared/calls.js';
 import { describeDelay, formatTime, ukMinutes, zoneShift } from '../../shared/time.js';
 import { api } from './api.js';
 import { h, openDialog, store, toast } from './dom.js';
+import { picker } from './picker.js';
 
 const EVERY = 10_000;
 const time = () => new Date().toTimeString().slice(0, 8);
@@ -18,20 +19,15 @@ export function openStationBoard({ station = null, onLeave }) {
   let closed = false;
   const clock = h('strong.led-clock', {}, time());
   const rows = h('div.led', { role: 'region', 'aria-live': 'polite', 'aria-label': 'Departures' });
-  const pick = h('input', { value: current ?? '', list: 'board-stations', placeholder: 'Station', maxLength: 40, autocomplete: 'off', 'aria-label': 'Station', onfocus: (e) => e.target.select() });
-  const choose = (e) => {
-    e?.preventDefault();
-    const name = findStation(pick.value);
-    if (!name) return toast('Choose a station from the list.', 'bad');
+  const pick = picker({ names: [...STATIONS].sort((a, b) => a.localeCompare(b, 'en')), value: current, label: 'Station', placeholder: 'Choose a station', onPick: choose });
+  function choose(name) {
     current = name;
-    pick.value = name;
-    pick.blur();
     store.set('board', name);
     answer = null;
+    trouble = null;
     draw();
     load();
-  };
-  pick.addEventListener('change', () => findStation(pick.value) && choose());
+  }
 
   async function load() {
     clearTimeout(timer);
@@ -72,13 +68,13 @@ export function openStationBoard({ station = null, onLeave }) {
 
   const el = h('div.depboard', {},
     h('header', {}, h('button.quiet', { onclick: onLeave }, 'Back'),
-      h('form', { onsubmit: choose }, h('h1', {}, 'Departures from'), pick, h('datalist', { id: 'board-stations' }, ...STATIONS.map((s) => h('option', { value: s })))),
+      h('div.from', {}, h('h1', {}, 'Departures from'), pick.el),
       clock, h('button.quiet.full', { onclick: wide }, 'Full screen')),
     rows);
   draw();
   load();
   const ticking = setInterval(() => (clock.textContent = time()), 1000);
-  return { el, close() { closed = true; clearTimeout(timer); clearInterval(ticking); if (document.fullscreenElement) document.exitFullscreen(); } };
+  return { el, close() { closed = true; pick.close(); clearTimeout(timer); clearInterval(ticking); if (document.fullscreenElement) document.exitFullscreen(); } };
 }
 
 /** What the screens inside this train show. getRoom always returns the latest state. */
