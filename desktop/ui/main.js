@@ -21,7 +21,7 @@ import { readNumber } from './digits.js';
 const app = document.getElementById('app');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Clicking is always off after a start; only the harmless choices are remembered.
-const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', follow: true, add: true, drive: true, braking: 'normal', brakeSound: true, signal: true, overlay: false, corner: 'top', screen: '', ...store.get('desktop') };
+const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', follow: true, add: true, drive: true, braking: 'normal', brakeSound: true, danger: true, signal: true, overlay: false, corner: 'top', screen: '', ...store.get('desktop') };
 Object.assign(config, { accept: false, reject: false, smartcard: false });
 
 let room = null;
@@ -33,7 +33,7 @@ const log = [];
 const panel = { tariffs: {}, seenAt: 0 };
 
 const anyAuto = () => config.accept || config.reject || config.smartcard;
-const remember = () => store.set('desktop', { trigger: config.trigger, follow: config.follow, add: config.add, drive: config.drive, braking: config.braking, brakeSound: config.brakeSound, signal: config.signal, overlay: config.overlay, corner: config.corner, screen: config.screen });
+const remember = () => store.set('desktop', { trigger: config.trigger, follow: config.follow, add: config.add, drive: config.drive, braking: config.braking, brakeSound: config.brakeSound, danger: config.danger, signal: config.signal, overlay: config.overlay, corner: config.corner, screen: config.screen });
 
 const connection = new Connection({
   joined(seat) {
@@ -83,12 +83,29 @@ function announce() {
 /** Shows the next station above the game, if switched on. */
 function showOverlay() {
   window.desktop.overlay(room && config.overlay ? { room, role, online, drive: freshDrive(), corner: config.corner, screen: config.screen } : null).catch(console.error);
+  const now = freshDrive();
+  const red = room && role === 'cab' && config.danger && now?.signal?.aspect === 'red';
+  window.desktop.danger(red ? { drive: now, screen: config.screen } : null).catch(console.error);
 }
 
 function stopClicking() {
   Object.assign(config, { accept: false, reject: false, smartcard: false });
   announce();
 }
+
+/** A newer version of this app, above everything else in the window. */
+const updateBox = h('div.update', { role: 'status', hidden: true });
+document.getElementById('app').before(updateBox);
+function showUpdate(update) {
+  if (!update) return;
+  updateBox.hidden = false;
+  const ready = update.state === 'ready';
+  updateBox.replaceChildren(
+    h('span', {}, ready ? `Version ${update.version} is installed when you close this app.` : `Version ${update.version} is available. This edition cannot update itself.`),
+    h('button', { onclick: () => window.desktop.installUpdate() }, ready ? 'Restart now' : 'Open download page'));
+}
+window.desktop.onUpdate(showUpdate);
+window.desktop.update().then(showUpdate);
 
 window.desktop.onSignal(() => role === 'desktop' && config.signal && connection.act({ type: 'signal' }));
 
@@ -178,6 +195,7 @@ function draw() {
         h('div.drive-box', {}, driveView(freshDrive()) ?? h('p.hint', {}, 'Nothing read yet. The panel with the next station must be visible.')),
         h('label', {}, 'Hint “Brake”', h('select', { onchange: (e) => { config.braking = e.target.value; remember(); } },
           ...[['early', 'Early, for gentle braking'], ['normal', 'Normal'], ['late', 'Late, for hard braking']].map(([v, t]) => h('option', { value: v, selected: v === config.braking }, t)))),
+        option('danger', 'Flashing warning for a red signal', 'Large at the top of the game, with the distance counting down: “Signal FT214 - Danger (0.40 mi.)”.'),
         option('brakeSound', 'Sound with the braking hint', 'A short tone on this computer.'),
         h('p.hint', {}, 'The hint is an estimate from speed and distance. It does not know your train’s brakes, gradients or signals it cannot see.'),
       ] : null),
@@ -366,6 +384,8 @@ async function followDrive() {
   drive = { ...driveTracker.add({ speed: speed?.n ?? null, limit: limit?.n ?? null, distance, signal: next }, { stop: nextStop, timing: config.braking }), at: now };
   if (drive.speed === null && drive.signal === null) drive = null;
   if (config.brakeSound && drive?.brake && drive.brake.level > (was?.brake?.level ?? 0)) chime('soon');
+  const red = (d) => d?.signal?.aspect === 'red' && d.signal.name;
+  if (config.danger && config.brakeSound && red(drive) && red(drive) !== red(was)) chime('alert');
   const { at, ...told } = drive ?? {};
   const key = JSON.stringify(told);
   if ((key !== driveSent.key || now - driveSent.at > 3000) && (drive || driveSent.key !== '{}') && connection.act({ type: 'drive', drive: drive && told })) driveSent = { key, at: now };

@@ -14,6 +14,18 @@ A companion for **British Railway** on Roblox. One person is the **guard**, one 
 
 It works on the website and in the Android app. The desktop app is an optional extra. Download both with the buttons on the website's start screen.
 
+## Updates
+
+The apps look for a new version when they start and every six hours while open.
+
+| App | How it updates |
+| --- | --- |
+| **Android** | Loads the new version by itself and shows it the next time you open the app, or at once with **Restart now**. Rarely, the app file itself has to be installed again; the start screen then offers it |
+| **Windows (Setup)** | Loads it in the background and installs it when you close the app, or at once with **Restart now** |
+| **Windows (Portable), Mac** | Tells you about it and opens the download page |
+
+Apps from before this feature have to be replaced by hand once.
+
 ## Playing together
 
 1. **Create a room:** choose your role, photograph the game's Schedule panel or the timetable on the driver's screen (or pick a screenshot), check the stations and choose the service type. Names are compared with the game's stations: clear matches are filled in, and for the rest you get suggestions to tap. Platforms and separate arrival times on the driver's timetable are read too. Stations the train only passes are listed smaller and never become the next station.
@@ -122,6 +134,8 @@ Above the stations, everyone in the room sees **Doors open** or **Doors closed**
 The desktop app also reads the speed, the limit below it, the next signal and the distance to the stop from the driver's screen. They appear on the driver's phone, in the desktop app and in the overlay; the guard and dispatcher see the signal.
 
 **Start braking** and **Brake now** are worked out from speed and distance, for the next stop and for red signals. Choose early, normal or late in the desktop app, or switch it all off. The hint is an estimate and does not know your train's brakes or gradients.
+
+**Red signal ahead:** a large flashing warning such as "Signal FT214 - Danger (0.40 mi.)" appears above the game and on the driver's phone. The distance counts down, and it stops flashing once the train stands still.
 
 ## Overlay
 

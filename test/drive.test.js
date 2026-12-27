@@ -4,7 +4,7 @@ import { Rooms } from '../server/rooms.js';
 import { CabTracker } from '../shared/cab.js';
 import { findConflicts } from '../shared/conflicts.js';
 import { departWarnings } from '../shared/depart.js';
-import { braking, DriveTracker, parseDistance, parseSignal, showDistance, signalAspect, signalPlace } from '../shared/drive.js';
+import { braking, DriveTracker, parseDistance, parseSignal, dangerText, showDistance, signalAspect, signalPlace } from '../shared/drive.js';
 import { alertText } from '../shared/time.js';
 
 const word = (text, x0, y0, x1, y1) => ({ text, conf: 90, x0, y0, x1, y1 });
@@ -91,6 +91,14 @@ test('what the guard is warned of before departing', () => {
   assert.match(departWarnings({ ...room, signal: { name: 'FT1', aspect: 'red', distance: 0.02 } }, 0, 602)[0], /FT1/);
   assert.equal(departWarnings({ ...room, signal: { name: 'FT1', aspect: 'red', distance: 2 } }, 0, 602).length, 0);
   assert.match(departWarnings(room, 1, 612).at(-1), /not reached/);
+});
+
+test('the warning about a red signal counts down between two readings', () => {
+  const drive = { signal: { name: 'FT214', distance: 0.4, aspect: 'red' }, speed: 72, at: 1000 };
+  assert.equal(dangerText(drive, 1000), 'Signal FT214 - Danger (0.40 mi.)');
+  assert.equal(dangerText(drive, 3500), 'Signal FT214 - Danger (0.35 mi.)');
+  assert.equal(dangerText({ ...drive, speed: null }, 3500), 'Signal FT214 - Danger (0.40 mi.)');
+  assert.equal(dangerText(drive, 90_000), 'Signal FT214 - Danger (0.00 mi.)');
 });
 
 test('two trains at one platform', () => {

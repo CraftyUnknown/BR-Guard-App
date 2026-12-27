@@ -1,7 +1,20 @@
-import { ASPECTS, showDistance } from '../../shared/drive.js';
+import { ASPECTS, dangerText, showDistance } from '../../shared/drive.js';
 import { h } from './dom.js';
 
 const LAMPS = { green: ['green'], double: ['yellow', 'yellow'], yellow: ['yellow'], red: ['red'] };
+
+/**
+ * Writes the warning about a red signal ahead into an element, which is hidden while there is none.
+ * It flashes until the train stands still.
+ */
+export function dangerView(el, drive, now = Date.now()) {
+  const danger = drive?.signal?.aspect === 'red' && now - drive.at < 6000;
+  el.hidden = !danger;
+  if (!danger) return false;
+  el.textContent = dangerText(drive, now);
+  el.classList.toggle('moving', drive.speed !== 0);
+  return true;
+}
 
 /** Speed, limit, next signal and the hint to brake, as read from the driver's screen. */
 export function driveView(drive) {

@@ -175,3 +175,9 @@ export class DriveTracker {
 export const ASPECTS = { green: 'Green', double: 'Double yellow', yellow: 'Yellow', red: 'Red' };
 /** "0.4 mi", or yards when close. */
 export const showDistance = (miles) => (miles < 0.1 ? `${Math.round((miles * 1760) / 10) * 10} yd` : `${miles.toFixed(miles < 1 ? 2 : 1)} mi`);
+
+/** "Signal FT214 - Danger (0.40 mi.)", counted down with the speed between two readings. */
+export function dangerText({ signal, speed, at }, now = Date.now()) {
+  const left = Math.max(0, signal.distance - ((speed ?? 0) / 3_600_000) * Math.max(0, now - at));
+  return `Signal ${signal.name} - Danger (${left.toFixed(2)} mi.)`;
+}

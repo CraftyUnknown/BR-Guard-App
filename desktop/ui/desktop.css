@@ -17,3 +17,5 @@
 .qr { width: min(280px, 80vw); border-radius: 10px; }
 .pair-code { letter-spacing: .08em; user-select: all; }
 .drive-box .drive { padding: .7rem; border: 1px solid var(--rule); border-radius: 10px; }
+
+body > .update { margin: 1rem 1rem 0; }

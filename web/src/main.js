@@ -3,7 +3,8 @@ import './style.css';
 import { ticketCode } from '../../shared/sold.js';
 import { openAccount } from './account.js';
 import { signedIn } from './api.js';
-import { driveView } from './drive.js';
+import { dangerView, driveView } from './drive.js';
+import { followUpdates, updateNotice } from './update.js';
 import { openPlanner } from './planner.js';
 import { openStationBoard } from './stationboard.js';
 import { alertText, formatTime, zoneShift } from '../../shared/time.js';
@@ -41,8 +42,20 @@ const show = (el) => app.replaceChildren(el);
 const driveBox = h('div.drive-box');
 let driveTimer;
 let braking = 0;
+const dangerBox = h('div.danger', { role: 'alert', hidden: true });
+document.body.append(dangerBox);
+let driving = null;
+let dangerFor = null;
+setInterval(() => dangerView(dangerBox, driving), 200);
 function showDrive(drive) {
   clearTimeout(driveTimer);
+  driving = drive && { ...drive, at: Date.now() };
+  const red = dangerView(dangerBox, driving) ? drive.signal.name : null;
+  if (red && red !== dangerFor) {
+    chime('alert');
+    speak(`Danger. Signal ${red} is red`);
+  }
+  dangerFor = red;
   driveBox.replaceChildren(...[driveView(drive)].filter(Boolean));
   const level = drive?.brake?.level ?? 0;
   if (level > braking) {
@@ -364,6 +377,7 @@ function home() {
   show(h('div.home', {},
     h('header', {}, h('h1', {}, 'BR Guard'), h('p', {}, 'Guard and driver, on the same timetable. A companion for British Railway on Roblox.')),
     serverButton(),
+    updateNotice(),
     linkOnJoin ? h('p.banner.card', { role: 'status' }, 'Join or create your room to link your computer.') : null,
     h('fieldset.roles', {}, h('legend', {}, 'You are the'),
       pick('guard', 'Guard', 'Send departures, set delays and check tickets'),
@@ -403,3 +417,4 @@ if (opened.has('shift')) plannerPage(opened.get('shift'));
 else if (opened.has('station')) boardPage(opened.get('station'));
 // A fresh app without an address can do nothing else first.
 if (!serverAddress()) document.querySelector('.server-button').click();
+followUpdates();

@@ -468,3 +468,12 @@ dialog::backdrop { background: rgb(4 10 16 / .72); }
   .depboard > header .led-clock { margin-left: auto; }
   .depboard form { order: 3; flex-basis: 100%; }
 }
+
+/* Red signal ahead: above everything, but taps go through to what is below */
+.danger { position: fixed; z-index: 55; left: 50%; top: calc(.6rem + env(safe-area-inset-top)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 1rem); padding: .85rem 1.1rem .65rem; border: 3px solid #fff; border-radius: 12px; background: #d3121f; color: #fff; font-size: clamp(1.15rem, 5.2vw, 2.4rem); font-weight: 800; line-height: 1.1; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+.danger.moving { animation: danger 1s steps(1) infinite; }
+@keyframes danger { 50% { background: #fff; color: #d3121f; border-color: #d3121f; } }
+@media (prefers-reduced-motion: reduce) { .danger.moving { animation: none; } }
+.update { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .7rem 1rem; border: 2px solid var(--yellow); border-radius: 10px; }
+.update span { flex: 1 1 14rem; }
+.update .button { text-decoration: none; }
