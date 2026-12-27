@@ -6,7 +6,7 @@ import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
 import { findAcceptButton, findRejectButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
-import { DriveTracker, driveAreas, parseDistance, parseSignal, signalAspect, signalCorner, signalLetters, signalPlace, signalStep } from '../../shared/drive.js';
+import { DriveTracker, driveAreas, parseDistance, parseNamedSignal, parseSignal, signalAspect, signalCorner, signalLetters, signalPlace, signalStep } from '../../shared/drive.js';
 import { DEPOTS, STATIONS } from '../../shared/network.js';
 import { noteTariffs, tariffsNow } from '../../shared/tariffs.js';
 import { describeDelay, formatTime, gameToday, zoneShift } from '../../shared/time.js';
@@ -419,6 +419,13 @@ async function followDrive() {
       const words = await read(nameAt(at), 'grey');
       return parseSignal(words) ?? await spell(words, at) ?? shape(at);
     };
+    // No distance anywhere: a signal that shows only its name, below its lamps.
+    const named = async (words) => {
+      const at = parseNamedSignal(words, (place) => signalAspect(pixels, width, { ...place, unit }), signalAt);
+      if (!at || at.name) return at;
+      const name = await readSignalName(canvas, { x: at.x, y: at.y + at.h / 2 }, unit, at.letters);
+      return name ? { name, distance: null, x: at.x, y: at.y, h: at.h } : null;
+    };
     let found = null;
     const around = signalAt !== null;
     if (around) {
@@ -429,7 +436,7 @@ async function followDrive() {
         // One way of reading often gets the name and the other the distance.
         const more = await read(area, 'light');
         const at = signalPlace(words) ?? signalPlace(more);
-        found = parseSignal(more, signalAt) ?? await spell([...words, ...more], at) ?? await shape(at);
+        found = parseSignal(more, signalAt) ?? await spell([...words, ...more], at) ?? await shape(at) ?? await named(words) ?? await named(more);
       }
     } else {
       const places = [signalCorner(unit, width, height, width, height), signalStep(anchor, unit, width, height, signalLook++), signalStep(anchor, unit, width, height, signalLook++)];
@@ -438,7 +445,7 @@ async function followDrive() {
         // Full screen reads best in grey, a small window in light.
         const words = await read(place, place === places[0] ? 'grey' : 'light');
         const at = signalPlace(words);
-        found = parseSignal(words) ?? (at && (await spell(words, at) ?? await closer(at)));
+        found = parseSignal(words) ?? (at ? await spell(words, at) ?? await closer(at) : await named(words));
       }
     }
     if (!found) {

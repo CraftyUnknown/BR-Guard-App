@@ -44,6 +44,26 @@ export function signalStep({ x, bottom }, unit, width, height, step) {
 // Three letters or more before a single digit are digits misread as letters.
 const NAME = /^(?:[A-Z]{1,2}\s?\d{1,4}|[A-Z]{3,4}\s?\d{2,4})[A-Z]?\b/;
 
+// The digit 0 looks like an O to the reader: "LTO20", "LT02O".
+const spelled = (text) => text.replace(/^([A-Z]{2})O(?=[\dO]{1,3}$)/, '$10').replace(/(?<=\d)O/g, '0');
+
+/**
+ * Some signals show no distance, just their name below the lamps. aspectAt(place) tells the lit lamps above
+ * a place; without any, a word is not a signal's name. last: as in parseSignal, which may be dark for a moment.
+ * Returns { name, distance: null, x, y, h }, with letters in place of name if only those two are certain, or null.
+ */
+export function parseNamedSignal(words, aspectAt, last = null) {
+  const found = words.flatMap((w) => {
+    const text = spelled(w.text.replace(/[^A-Z\d]+$|^[^A-Z\d]+/g, ''));
+    if (!/^[A-Z]{2}\w{1,5}$/.test(text)) return [];
+    const at = { distance: null, x: (w.x0 + w.x1) / 2, y: w.y0, h: w.y1 - w.y0 };
+    const known = last?.name === text && Math.abs(at.x - last.x) < at.h * 2 && Math.abs(at.y - last.y) < at.h * 2;
+    if (!known && !aspectAt(at)) return [];
+    return [NAME.exec(text)?.[0] === text ? { name: text, ...at } : { letters: text.slice(0, 2), ...at }];
+  });
+  return found.find((f) => f.name) ?? found[0] ?? null;
+}
+
 const distances = (segs) => segs.flatMap((s) => {
   if (!/\d\s*(mi|yds?|ft|km|m)\W*$/i.test(s.text) || /miles/i.test(s.text)) return [];
   const distance = parseDistance(/\bin\b/i.test(s.text) ? s.text : `in ${s.text}`);
@@ -72,8 +92,8 @@ export function parseSignal(words, last = null) {
   for (const { s, distance } of distances(segs)) {
     const x = (s.x0 + s.x1) / 2;
     const above = segs.find((a) => a !== s && a.cy < s.cy && s.cy - a.cy < s.h * 3 && Math.abs((a.x0 + a.x1) / 2 - x) < s.h * 2 && NAME.test(a.text));
-    if (above) return { name: NAME.exec(above.text)[0].replace(' ', ''), distance, x, y: above.y0, h: s.h };
-    if (last && Math.abs(x - last.x) < s.h * 2 && s.cy > last.y && s.cy - last.y < s.h * 4 && distance <= last.distance && last.distance - distance < 0.15) return { ...last, distance };
+    if (above) return { name: spelled(NAME.exec(above.text)[0].replace(' ', '')), distance, x, y: above.y0, h: s.h };
+    if (last && Math.abs(x - last.x) < s.h * 2 && s.cy > last.y && s.cy - last.y < s.h * 4 && last.distance !== null && distance <= last.distance && last.distance - distance < 0.15) return { ...last, distance };
   }
   return null;
 }
@@ -166,7 +186,10 @@ export class DriveTracker {
     const lamps = this.values.signal;
     this.dark = signal && !signal.aspect ? (this.dark ?? 0) + 1 : 0;
     if (this.dark && this.dark <= 2 && lamps?.name === signal.name) signal = { ...signal, aspect: lamps.aspect };
-    this.#take('signal', signal, (was) => was.name === signal.name && was.aspect === signal.aspect && nearer(signal.distance)(was.distance), (a, b) => a.name === b.name && a.aspect === b.aspect);
+    // Nor is a distance gone because it was not legible for a moment.
+    this.far = signal && signal.distance === null ? (this.far ?? 0) + 1 : 0;
+    if (this.far && this.far <= 3 && lamps?.name === signal.name) signal = { ...signal, distance: lamps.distance };
+    this.#take('signal', signal, (was) => was.name === signal.name && was.aspect === signal.aspect && (was.distance === null || signal.distance === null || nearer(signal.distance)(was.distance)), (a, b) => a.name === b.name && a.aspect === b.aspect);
     return this.#judge(stop, BRAKING[timing] ?? BRAKING.normal);
   }
 
@@ -175,7 +198,7 @@ export class DriveTracker {
     const targets = [];
     if (speed !== null && speed >= 8) {
       if (stop && distance !== null) targets.push({ for: stop, need: braking(speed, distance), distance });
-      if (signal?.aspect === 'red') targets.push({ for: `signal ${signal.name}`, need: braking(speed, signal.distance), distance: signal.distance, red: true });
+      if (signal?.aspect === 'red' && signal.distance !== null) targets.push({ for: `signal ${signal.name}`, need: braking(speed, signal.distance), distance: signal.distance, red: true });
     }
     const worst = targets.sort((a, b) => b.need - a.need)[0];
     // Once shown it stays until the train is clearly slow enough, instead of flickering.
@@ -189,8 +212,9 @@ export const ASPECTS = { green: 'Green', double: 'Double yellow', yellow: 'Yello
 /** "0.4 mi", or yards when close. */
 export const showDistance = (miles) => (miles < 0.1 ? `${Math.round((miles * 1760) / 10) * 10} yd` : `${miles.toFixed(miles < 1 ? 2 : 1)} mi`);
 
-/** "Signal FT214 - Danger (0.40 mi.)", counted down with the speed between two readings. */
+/** "Signal FT214 - Danger (0.40 mi.)", or without its distance if the game shows none; counted down with the speed between two readings. */
 export function dangerText({ signal, speed, at }, now = Date.now()) {
+  if (signal.distance === null) return `Signal ${signal.name} - Danger`;
   const left = Math.max(0, signal.distance - ((speed ?? 0) / 3_600_000) * Math.max(0, now - at));
   return `Signal ${signal.name} - Danger (${left.toFixed(2)} mi.)`;
 }

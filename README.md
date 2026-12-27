@@ -137,7 +137,7 @@ The desktop app also reads the speed, the limit below it, the next signal and th
 
 **Start braking** and **Brake now** are worked out from speed and distance, for the next stop and for red signals. Choose early, normal or late in the desktop app, or switch it all off. The hint is an estimate and does not know your train's brakes or gradients.
 
-**Red signal ahead:** a large flashing warning such as "Signal FT214 - Danger (0.40 mi.)" appears above the game and on the driver's phone. The distance counts down, and it stops flashing once the train stands still.
+**Red signal ahead:** a large flashing warning such as "Signal FT214 - Danger (0.40 mi.)" appears above the game and on the driver's phone. The distance counts down, and it stops flashing once the train stands still. For a signal that shows only its name, the warning comes without a distance and there is no braking hint.
 
 ## Overlay
 

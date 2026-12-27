@@ -35,7 +35,7 @@ export function driveView(drive) {
       speed === null ? null : h('p.speed', {}, h('b', {}, String(speed)), ' mph'),
       limit === null ? null : h('p.limit', { 'aria-label': `Speed limit ${limit}` }, String(limit)),
       signal ? h('p.signal', {}, h('span.lamps', { 'aria-hidden': 'true' }, ...(LAMPS[signal.aspect] ?? []).map((c) => h(`i.${c}`))),
-        h('span', {}, h('b', {}, ASPECTS[signal.aspect] ?? 'Signal'), h('small', {}, `${signal.name} in ${showDistance(signal.distance)}`))) : null,
+        h('span', {}, h('b', {}, ASPECTS[signal.aspect] ?? 'Signal'), h('small', {}, signal.distance === null ? signal.name : `${signal.name} in ${showDistance(signal.distance)}`))) : null,
       distance === null ? null : h('p.to-stop', {}, h('b', {}, showDistance(distance)), h('small', {}, 'to the stop'))),
     brake ? h(`p.brake${brake.level === 2 ? '.hard' : ''}`, { role: 'status' }, `${brake.level === 2 ? 'Brake now' : 'Start braking'} for ${brake.for}`) : over ? h('p.brake', { role: 'status' }, `Too fast: the limit is ${limit}`) : null);
 }
