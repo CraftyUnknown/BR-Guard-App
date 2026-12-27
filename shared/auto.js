@@ -11,7 +11,7 @@ export function chooseClick(read, verdict, config) {
     if (!config.reject) return null;
     for (const [i, key] of verdict.wrong.entries()) {
       // A card that was shown to the phone is not on this screen; its line on the ticket is.
-      const target = boxes.find((b) => b.key === key) ?? (['card', 'cardUntil'].includes(key) ? boxes.find((b) => b.key === 'discount') : undefined);
+      const target = boxes.find((b) => b.key === key) ?? (['card', 'cardUntil'].includes(key) ? boxes.find((b) => b.key === 'discount') : key === 'until' ? boxes.find((b) => b.key === 'date') : undefined);
       if (target) return { action: 'reject', box: target, text: `Rejected: ${verdict.reasons[i]}` };
     }
     return null;

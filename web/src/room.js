@@ -1,9 +1,9 @@
 import { isBehind } from '../../shared/calls.js';
 import { departWarnings } from '../../shared/depart.js';
-import { ASPECTS } from '../../shared/drive.js';
 import { alertText, describeDelay, describePast, formatTime, parseTime, ukMinutes, untilStop, zoneShift } from '../../shared/time.js';
 import { REPLIES } from './alerts.js';
 import { h, openDialog, store, toast } from './dom.js';
+import { signalView } from './drive.js';
 import { openLinkDialog } from './link.js';
 import { serverAddress } from './net.js';
 import { showRoomCode } from './qr.js';
@@ -11,7 +11,7 @@ import { openReport } from './report.js';
 import { openTrainScreen } from './stationboard.js';
 import { openScanner } from './scanner.js';
 import { openSell } from './sell.js';
-import { openShift, recordTicket } from './shift.js';
+import { openScans, openShift, recordTicket } from './shift.js';
 
 let showPassed = false;
 let currentRoom = null;
@@ -78,7 +78,7 @@ export function roomScreen({ room, role, online, act, onEdit, onNewTimetable, on
     drive,
     h('div.line-tools', {},
       typeof room.doors === 'boolean' ? h(`p.doors${room.doors ? '.open' : ''}`, { role: 'status' }, h('i', { 'aria-hidden': 'true' }, h('b'), h('b')), room.doors ? 'Doors open' : 'Doors closed') : null,
-      room.signal && guard ? h(`p.signal-note${room.signal.aspect === 'red' ? '.red' : ''}`, {}, `Signal ${room.signal.name}: ${ASPECTS[room.signal.aspect] ?? 'ahead'}`) : null,
+      guard ? signalView(room.signal) : null,
       passenger ? null : h('label.auto-next', {},
         h('input', { type: 'checkbox', checked: room.autoNext, onchange: (e) => act({ type: 'autoNext', on: e.target.checked }) || (e.target.checked = room.autoNext) }),
         'Skip to next station by time'),
@@ -158,7 +158,8 @@ function menu({ room, role, act, onSettings, onQueue }) {
     return [
       h('h2', {}, 'Menu'),
       h('div.menu', {},
-        crew ? item('Your shift', guard ? 'Statistics and ticket history' : 'Trains, stations and punctuality', () => openShift(guard)) : null,
+        crew ? item('Your shift', guard ? 'Statistics and tickets sold' : 'Trains, stations and punctuality', () => openShift(guard)) : null,
+        guard ? item('Scan history', 'Checked tickets with pictures and details', openScans) : null,
         crew && !room.terminated ? item('Next timetable', room.queue.length ? `${room.queue.length} waiting. Add another` : 'Scan it now; it starts when this train terminates', onQueue) : null,
         item('Passenger information', 'The screen inside the train', () => openTrainScreen(() => currentRoom)),
         crew && room.report ? item('Trip report', `${room.report.from} to ${room.report.to}`, () => openReport(room.report)) : null,

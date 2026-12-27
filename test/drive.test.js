@@ -4,7 +4,7 @@ import { Rooms } from '../server/rooms.js';
 import { CabTracker } from '../shared/cab.js';
 import { findConflicts } from '../shared/conflicts.js';
 import { departWarnings } from '../shared/depart.js';
-import { braking, DriveTracker, parseDistance, parseSignal, dangerText, showDistance, signalAspect, signalPlace } from '../shared/drive.js';
+import { braking, DriveTracker, parseDistance, parseNamedSignal, parseSignal, signalLetters, dangerText, showDistance, signalAspect, signalPlace } from '../shared/drive.js';
 import { alertText } from '../shared/time.js';
 
 const word = (text, x0, y0, x1, y1) => ({ text, conf: 90, x0, y0, x1, y1 });
@@ -132,4 +132,35 @@ test('a platform change is read twice, announced once and keeps the old number',
   assert.equal(alertText(room.alerts[0], 0), 'Platform change: 16:40 Leaton now platform 5');
   sync({ Leaton: '3' });
   assert.deepEqual([room.stops[0].platform, room.stops[0].platformWas], ['3', undefined]);
+});
+
+test('a signal whose digits were read as letters is not taken by that name', () => {
+  // As read from a soft picture of "AV350 in 0.25mi"
+  const words = [word('AVIE0', 1920, 1076, 1966, 1087), word('in', 1911, 1095, 1920, 1106), word('0.25mi', 1924, 1095, 1979, 1106)];
+  assert.equal(parseSignal(words), null);
+  const { letters, x, top } = signalLetters(words, signalPlace(words));
+  assert.deepEqual([letters, x, top], ['AV', 1943, 1076]);
+  assert.equal(signalLetters([word('AVIE0', 1720, 1076, 1766, 1087)], signalPlace(words)), null, 'something else on the screen');
+  const crossed = [word('in', 1911, 1095, 1920, 1106), word('0.25mi', 1924, 1095, 1979, 1119)];
+  assert.ok(Math.abs(signalPlace(crossed).y - signalPlace(words).y) < 3, 'a line through the distance');
+});
+
+test('a signal without a distance is known by its name below lit lamps', () => {
+  const words = [word('LTO20', 1922, 1078, 1964, 1088), word('AB12', 300, 400, 340, 410)];
+  const lit = ({ x }) => (x > 1900 ? 'yellow' : null);
+  const found = parseNamedSignal(words, lit);
+  assert.deepEqual([found.name, found.distance, found.x], ['LT020', null, 1943]);
+  assert.equal(parseNamedSignal(words, () => null), null, 'no lamps above it');
+  assert.equal(parseNamedSignal(words, () => null, found).name, 'LT020', 'dark for a moment');
+  assert.equal(parseNamedSignal([word('LTOZO', 1922, 1078, 1964, 1088)], lit).letters, 'LT');
+  const t = new DriveTracker();
+  const signal = { name: 'LT020', distance: null, aspect: 'red' };
+  t.add({ speed: 50, signal }, { now: 0 });
+  const drive = t.add({ speed: 50, signal }, { now: 1000 });
+  assert.deepEqual([drive.signal, drive.brake], [signal, null], 'how hard to brake is not known without the distance');
+  assert.equal(dangerText({ signal, speed: 50, at: 0 }, 5000), 'Signal LT020 - Danger');
+  // A distance that is not legible once is kept.
+  const far = new DriveTracker();
+  for (const now of [0, 700]) far.add({ speed: 50, signal: { ...signal, distance: 0.5 } }, { now });
+  assert.equal(far.add({ speed: 50, signal }, { now: 1400 }).signal.distance, 0.5);
 });

@@ -2,19 +2,24 @@ import { similarity, toSegments } from './text.js';
 
 // The door button in the driver's bar: two white leaves, each with a window. What is behind the
 // leaves shows through the windows: purple while the doors are open, grey while they are closed.
+// In a dark cab everything is dimmer: the purple is (82, 74, 158), and what is not lit is 200 instead of white.
 // Windows as shares of the icon: left and right, from top to bottom.
 const WINDOWS = [[0.14, 0.31], [0.69, 0.86]];
 const WINDOW_Y = [0.17, 0.58];
 const LEAVES = [[0.03, 0.08], [0.38, 0.44], [0.56, 0.62], [0.92, 0.97]];
 
-/** Finds the icon in RGBA pixels. Returns { open, box } or null. */
+/** Finds the icon in RGBA pixels, bright or else dimmed. Returns { open, box } or null. */
 export function findDoors(px, width, height, area = { x0: 0, y0: 0, x1: width, y1: height }) {
+  return findIcon(px, width, height, area, 200) ?? findIcon(px, width, height, area, 155);
+}
+
+function findIcon(px, width, height, area, bright) {
   const { x0, y0, x1, y1 } = area;
   const w = x1 - x0;
   const h = y1 - y0;
   const white = (x, y) => {
     const i = (y * width + x) * 4;
-    return Math.min(px[i], px[i + 1], px[i + 2]) > 200;
+    return Math.min(px[i], px[i + 1], px[i + 2]) > bright;
   };
   const seen = new Uint8Array(w * h);
   const smallest = Math.max(10, height * 0.012);
@@ -67,11 +72,19 @@ export function findDoors(px, width, height, area = { x0: 0, y0: 0, x1: width, y
       }
       return all ? hits / all : 0;
     };
+    // The bars beside the windows are thin, and blurred edges move them by a pixel.
+    const bar = ([from, to]) => {
+      for (let x = Math.round(box.x0 + from * wide) - 1; x <= box.x0 + to * wide + 1; x++) {
+        const at = (x - box.x0) / wide;
+        if (share([at, at + 0.5 / wide], WINDOW_Y, white) >= 0.75) return true;
+      }
+      return false;
+    };
     if (WINDOWS.some((x) => share(x, WINDOW_Y, white) > 0.1)) continue;
-    if (LEAVES.some((x) => share(x, WINDOW_Y, white) < 0.75) || share([0.1, 0.4], [0.72, 0.92], white) < 0.9 || share([0.6, 0.9], [0.72, 0.92], white) < 0.9) continue;
+    if (LEAVES.some((x) => !bar(x)) || share([0.1, 0.4], [0.72, 0.92], white) < 0.9 || share([0.6, 0.9], [0.72, 0.92], white) < 0.9) continue;
     const purple = (x, y) => {
       const i = (y * width + x) * 4;
-      return px[i + 2] > 180 && px[i + 2] - Math.max(px[i], px[i + 1]) > 55;
+      return px[i + 2] > 110 && px[i + 2] - Math.max(px[i], px[i + 1]) > 45;
     };
     return { open: WINDOWS.every((x) => share(x, WINDOW_Y, purple) > 0.6), box };
   }
@@ -86,17 +99,21 @@ export class DoorTracker {
   constructor() {
     this.open = null;
     this.gone = 0;
+    this.seen = false; // whether the icon itself told it last
   }
 
   icon(open) {
     this.gone = 0;
+    this.seen = true;
     return (this.open = open);
   }
 
   /** Without the icon, the doors are open for as long as a notice shows. */
   notice(visible) {
-    if (visible) return this.icon(true);
-    if (++this.gone >= 3 && this.open) this.open = false;
+    if (visible) {
+      this.icon(true);
+      this.seen = false;
+    } else if (++this.gone >= 3 && this.open) this.open = this.seen ? null : false; // a hidden icon does not mean closed
     return this.open;
   }
 }

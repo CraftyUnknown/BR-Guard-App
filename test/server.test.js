@@ -171,6 +171,32 @@ test('stations are skipped once their minute is over, unless switched off or hel
   clock = Date.parse('2026-12-26T16:52:00Z');
 });
 
+test('a new delay brings back a station that only the clock had passed', async () => {
+  const { guard, driver } = await pair();
+  const at = (hhmm) => { clock = Date.parse(`2026-12-26T${hhmm}:30Z`); app.rooms.tick(); };
+  const delay = async (stop, minutes) => {
+    guard.act({ type: 'delay', minutes, stop });
+    driver.send({ t: 'act', action: { type: 'ack', id: 0 } });
+    await new Promise((r) => setTimeout(r, 40));
+    return [...app.rooms.rooms.values()].at(-1);
+  };
+  at('16:58');
+  let room = await delay(1, 1);
+  assert.deepEqual([room.next, room.skipped], [2, true], '16:57 is over as well');
+  room = await delay(1, 1);
+  assert.deepEqual([room.next, room.skipped], [1, false], '16:58 is not over yet');
+  at('16:59');
+  assert.equal(room.next, 2, 'the clock goes on from there');
+  at('17:30');
+  assert.equal(room.next, 3);
+  room = await delay(1, 40);
+  assert.deepEqual([room.next, room.stops[1].delay, room.report], [1, 42, null], 'also after the end');
+  guard.act({ type: 'depart', stop: 1 });
+  room = await delay(1, 5);
+  assert.equal(room.next, 2, 'a station left by "Depart" stays behind');
+  clock = Date.parse('2026-12-26T16:52:00Z');
+});
+
 test('the driver’s computer sets station, delay and platform', async () => {
   const { guard, driver } = await pair();
   const pc = await client();

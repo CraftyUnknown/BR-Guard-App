@@ -14,11 +14,12 @@ export function addTicket(shift, ticket, { source = 'phone', same = false, fresh
   const recent = last ? now - last.seen : Infinity;
   if (last && !fresh && alike(last, ticket) && recent < 60_000 && (last.source !== source || same || recent < 8000)) {
     for (const k of FIELDS) last[k] = ticket[k] ?? last[k];
+    if (ticket.details) last.details = { ...ticket.details };
     Object.assign(last, { status: ticket.status, reasons: ticket.reasons ?? [], wrong: ticket.wrong ?? [], seen: now });
     return shift;
   }
-  const { status, reasons = [], wrong = [], type = null, from = null, to = null } = ticket;
-  shift.tickets.unshift({ at: now, seen: now, source, status, reasons, wrong, type, from, to });
+  const { status, reasons = [], wrong = [], type = null, from = null, to = null, details } = ticket;
+  shift.tickets.unshift({ at: now, seen: now, source, status, reasons, wrong, type, from, to, ...(details && { details }) });
   shift.tickets.length = Math.min(shift.tickets.length, HISTORY);
   return shift;
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseClick } from '../shared/auto.js';
 import { locateCards } from '../shared/locate.js';
-import { findAcceptButton, sameSpots } from '../shared/ocr-image.js';
+import { findAcceptButton, findRejectButton, sameSpots } from '../shared/ocr-image.js';
 import { validateTicket } from '../shared/ticket.js';
 
 const all = { accept: true, reject: true, smartcard: true };
@@ -68,5 +68,23 @@ test('finds cards by colour in bright and dim pictures, and nothing else', () =>
     fill([225, 230, 205], 220, 290, 480, 440);
     const found = locateCards(px, w, h);
     assert.deepEqual(found.map((c) => [c.kind, c.bright, Math.round(c.x0 / 10)]), [['card', false, 50], ['card', true, 22]]);
+  }
+});
+
+test('finds the red "Reject Ticket" button at the bottom, pale or not', () => {
+  const [w, h] = [1920, 1080];
+  for (const red of [[255, 151, 153], [230, 50, 60]]) {
+    const px = new Uint8ClampedArray(w * h * 4).fill(60);
+    const fill = (rgb, x0, y0, x1, y1) => {
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) px.set([...rgb, 255], (y * w + x) * 4);
+    };
+    fill(red, 900, 100, 1110, 156);
+    fill([255, 255, 255], 950, 118, 1080, 130);
+    assert.equal(findRejectButton(px, w, h), null, 'not at the top');
+    fill(red, 960, 960, 1170, 1014);
+    assert.equal(findRejectButton(px, w, h), null, 'without words');
+    for (let x = 1010; x < 1140; x += 12) fill([255, 255, 255], x, 978, x + 5, 996);
+    const { x0, y0, x1, y1 } = findRejectButton(px, w, h);
+    assert.ok(Math.abs((x0 + x1) / 2 - 1065) < 4 && Math.abs((y0 + y1) / 2 - 987) < 4);
   }
 });

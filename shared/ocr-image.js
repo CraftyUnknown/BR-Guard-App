@@ -83,23 +83,42 @@ export function isStruckOut(rgba, width, { x0, y0, x1, y1 }) {
 }
 
 /** Finds the game's green "Accept Ticket" pill by colour and shape; text on it is hard to OCR. */
-export function findAcceptButton(rgba, width, height) {
+export const findAcceptButton = (rgba, width, height) => findButton(rgba, width, height, (r, g, b) => g > 130 && g - r > 45 && g - b > 45);
+
+/** The red "Reject Ticket" button at the bottom, pale or not, with its white words; or null. */
+export function findRejectButton(rgba, width, height) {
+  const top = Math.floor(height / 2);
+  const box = findButton(rgba.subarray(top * width * 4), width, height - top, (r, g, b) => r > 185 && r - g > 55 && r - b > 55 && Math.abs(g - b) < 35);
+  if (!box) return null;
+  let white = 0;
+  let n = 0;
+  for (let y = box.y0; y < Math.min(box.y1, height - top); y++) {
+    for (let x = box.x0; x < Math.min(box.x1, width); x++, n++) {
+      const i = ((y + top) * width + x) * 4;
+      if (Math.min(rgba[i], rgba[i + 1], rgba[i + 2]) > 215) white++;
+    }
+  }
+  return white > n * 0.04 && white < n * 0.45 ? { ...box, y0: box.y0 + top, y1: box.y1 + top } : null;
+}
+
+/** The largest wide area in a colour. */
+function findButton(rgba, width, height, isColour) {
   const step = Math.max(1, Math.round(width / 700));
   const w = Math.floor(width / step);
   const h = Math.floor(height / step);
-  const green = new Uint8Array(w * h);
+  const area = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = (y * step * width + x * step) * 4;
       const [r, g, b] = [rgba[i], rgba[i + 1], rgba[i + 2]];
-      if (g > 130 && g - r > 45 && g - b > 45) green[y * w + x] = 1;
+      if (isColour(r, g, b)) area[y * w + x] = 1;
     }
   }
   let best = null;
-  for (let start = 0; start < green.length; start++) {
-    if (green[start] !== 1) continue;
+  for (let start = 0; start < area.length; start++) {
+    if (area[start] !== 1) continue;
     const queue = [start];
-    green[start] = 2;
+    area[start] = 2;
     let [x0, x1, y0, y1, n] = [w, 0, h, 0, 0];
     while (queue.length) {
       const p = queue.pop();
@@ -111,8 +130,8 @@ export function findAcceptButton(rgba, width, height) {
       y1 = Math.max(y1, y);
       n++;
       for (const [q, ok] of [[p - 1, x > 0], [p + 1, x < w - 1], [p - w, y > 0], [p + w, y < h - 1]]) {
-        if (ok && green[q] === 1) {
-          green[q] = 2;
+        if (ok && area[q] === 1) {
+          area[q] = 2;
           queue.push(q);
         }
       }

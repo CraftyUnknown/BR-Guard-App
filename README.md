@@ -120,14 +120,14 @@ The button on the start screen shows whether the server is online and how fast i
 ## Times and skipping stations
 
 - **Your time zone:** the game runs on UK time. The room keeps game times, and each device shows them in its own time zone. Only the timetable editor shows them as the game does.
-- **Skip to next station by time** (on by default) moves on once a station's departure minute, including its delay, is over. A station you set as next by hand stays until someone moves on.
+- **Skip to next station by time** (on by default) moves on once a station's departure minute, including its delay, is over. A station you set as next by hand stays until someone moves on. If a new delay puts a skipped station's departure ahead again, it becomes the next station again. Stations left with **Depart**, by hand or by the driver's PC stay behind.
 - **Clock:** if the game's clock differs from UK time, tap the clock at the top and enter the game's time.
 
 ## Driver's computer
 
 With the driver's PC linked, the "Stop at …" panel sets the next station, its arrival time, delay (from the red "Expt." time), platform and clock, and skipping by time pauses. While the train stands at a station, the panel's "Depart" part gives the departure time and delay, and corrects a departure that was misread from the timetable. "Terminate at" and "Then terminate at" are read for the last station. The panel can be anywhere on the screen. Changes you make by hand stay until the panel shows something new. A station the timetable lacks is added with its time and platform; switch that off with "Add missing stations to the timetable".
 
-Above the stations, everyone in the room sees **Doors open** or **Doors closed**. This comes from the door button at the bottom of the driver's screen, or from the "Doors open" and "Close doors" notices while that button is not visible.
+Above the stations, everyone in the room sees **Doors open** or **Doors closed**. This comes from the door button at the bottom of the driver's screen, or from the "Doors open" and "Close doors" notices while that button is not visible. Next to it, the guard always sees the **next signal** as a symbol: green, double yellow, yellow or red. Its lamps are dark while the signal is not known.
 
 **Platform changes:** when the panel shows another platform than before, the old one is crossed out for everyone, and guard and passengers are told.
 
@@ -137,7 +137,7 @@ The desktop app also reads the speed, the limit below it, the next signal and th
 
 **Start braking** and **Brake now** are worked out from speed and distance, for the next stop and for red signals. Choose early, normal or late in the desktop app, or switch it all off. The hint is an estimate and does not know your train's brakes or gradients.
 
-**Red signal ahead:** a large flashing warning such as "Signal FT214 - Danger (0.40 mi.)" appears above the game and on the driver's phone. The distance counts down, and it stops flashing once the train stands still.
+**Red signal ahead:** a large flashing warning such as "Signal FT214 - Danger (0.40 mi.)" appears above the game and on the driver's phone. The distance counts down, and it stops flashing once the train stands still. For a signal that shows only its name, the warning comes without a distance and there is no braking hint.
 
 ## Overlay
 
@@ -152,6 +152,16 @@ With the guard's PC linked, pressing **Z** or **Y** sends the driver "Depart" fo
 1. **Scan the ticket.** If something on it is wrong, it is declined at once.
 2. **Scan the fourthcard**, if the ticket lists one. The app remembers the ticket meanwhile. If the passenger has none, tap **No Fourthcard**: the ticket is declined, and with *Reject invalid tickets* switched on the computer clicks the fourthcard on the ticket as the reason.
 3. **First class:** for a first class ticket ("1st") a popup asks whether the passenger is sitting in first class. **No** declines the ticket and marks the class on it.
+
+With *Reject invalid tickets* switched on, the computer clicks the wrong item and then **Reject Ticket** at the bottom.
+
+Ticket types follow the clock, unless the game's info panel shows otherwise: *Off-Peak* before 06:00 and from 09:30, *Super Off-Peak* 10:00 to 15:30 and 19:30 to 04:30, both all day at weekends, *Anytime* always, and *Advance* at any time but only on its date.
+
+**Menu → Scan history** lists the checked tickets with the camera's pictures, all details and the reason. It stays on your device; starting a new shift clears it.
+
+On paper tickets the small words above the date decide: *Date of Travel* is the day it is for, *Valid until* the last day. If they cannot be read, the app asks instead of declining.
+
+A smartcard's *Ticket Details* can be scanned from close up; they need not be in view as a whole with the card, only their row names.
 
 If the ticket and the fourthcard are in view together, both are checked in one go.
 
@@ -169,6 +179,6 @@ It cannot tell whether the photo on a fourthcard matches the passenger. The rule
 
 ## Automatic clicking
 
-Off by default and off again after every start. It only clicks when the green *Accept Ticket* button is on screen, the result is certain, and the ticket has not changed since it was read. **F8** stops it at once.
+Off by default and off again after every start. It only clicks when the green *Accept Ticket* button is on screen, the result is certain, and the ticket has not changed since it was read. Every ticket that opens on the screen is checked and answered by itself; the phone is only needed for what the computer cannot know, such as *No Fourthcard*. If you prefer, choose *Only when the phone has checked a ticket*. **F8** stops it at once.
 
 > Roblox and the game may treat automated clicks as cheating. Using this can get your account banned. That risk is yours.
