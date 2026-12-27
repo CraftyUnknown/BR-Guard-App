@@ -1,6 +1,7 @@
 import { BrowserWindow, app, desktopCapturer, globalShortcut, ipcMain, net, protocol, screen, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { watchHealth } from './health.js';
 import { SignalKeys } from './build/signal.js';
 import { followUpdates } from './updates.js';
 
@@ -11,11 +12,19 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // A real origin instead of file:// so the page can load its text reader and use storage.
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
+// Nothing here needs the graphics card, and with some drivers the window stays black.
+app.disableHardwareAcceleration();
+
 let win = null;
 let armed = false; // clicks are refused here, not only in the window, unless switched on
 
 if (!app.requestSingleInstanceLock()) app.quit();
-app.on('second-instance', () => win?.show());
+app.on('second-instance', () => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
 app.on('window-all-closed', () => app.quit());
 
 const findDisplay = (id) => screen.getAllDisplays().find((d) => String(d.id) === String(id)) ?? screen.getPrimaryDisplay();
@@ -208,7 +217,9 @@ app.whenReady().then(() => {
   });
   // The overlay does not count as a window: closing this one ends the app.
   win.on('closed', () => app.quit());
-  win.setContentProtection(true); // leaves this window out of its own captures (Windows, macOS)
+  // Not protected from capture: that shows as black or not at all on some computers and in every
+  // screen share. The window's own place in a picture is blanked instead (see 'capture').
+  watchHealth(win);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadURL('app://ui/index.html');

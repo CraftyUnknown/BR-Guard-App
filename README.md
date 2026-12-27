@@ -26,6 +26,8 @@ The apps look for a new version when they start and every six hours while open.
 
 Apps from before this feature have to be replaced by hand once.
 
+**The desktop window stays black or empty?** Install the newest version first. If it still happens, the file `%APPDATA%\BR Guard Desktop\log.txt` says what went wrong. It stays on your computer unless you send it to someone.
+
 ## Playing together
 
 1. **Create a room:** choose your role, photograph the game's Schedule panel or the timetable on the driver's screen (or pick a screenshot), check the stations and choose the service type. Names are compared with the game's stations: clear matches are filled in, and for the rest you get suggestions to tap. Platforms and separate arrival times on the driver's timetable are read too. Stations the train only passes are listed smaller and never become the next station.
