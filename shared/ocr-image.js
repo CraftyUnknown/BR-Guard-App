@@ -148,20 +148,31 @@ function findButton(rgba, width, height, isColour) {
   return box;
 }
 
-/** True when every box looks the same in both pictures ({ pixels, width, height }). */
-export function sameSpots(a, b, boxes) {
+/**
+ * True when every box looks the same in both pictures. seeThrough: the scenery behind white letters
+ * may move, as it does behind a smartcard's details, so only the letters are compared.
+ */
+export function sameSpots(a, b, boxes, seeThrough = false) {
   if (!boxes.length || a.width !== b.width || a.height !== b.height) return false;
   return boxes.every(({ x0, y0, x1, y1 }) => {
     let changed = 0;
     let n = 0;
+    let letters = 0;
+    let moved = 0;
     for (let y = Math.max(0, Math.floor(y0)); y < Math.min(a.height, y1); y++) {
       for (let x = Math.max(0, Math.floor(x0)); x < Math.min(a.width, x1); x++) {
         const i = (y * a.width + x) * 4;
         n++;
         if (Math.abs(a.pixels[i] - b.pixels[i]) + Math.abs(a.pixels[i + 1] - b.pixels[i + 1]) + Math.abs(a.pixels[i + 2] - b.pixels[i + 2]) > 90) changed++;
+        if (seeThrough) {
+          const p = Math.min(a.pixels[i], a.pixels[i + 1], a.pixels[i + 2]);
+          const q = Math.min(b.pixels[i], b.pixels[i + 1], b.pixels[i + 2]);
+          if (p > 225 || q > 225) letters++;
+          if ((p > 225 && q < 170) || (q > 225 && p < 170)) moved++;
+        }
       }
     }
-    return n > 0 && changed / n < 0.02;
+    return n > 0 && (changed / n < 0.02 || (letters > n * 0.03 && moved / letters < 0.1));
   });
 }
 

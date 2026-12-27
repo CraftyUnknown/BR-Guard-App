@@ -33,6 +33,22 @@ function withCard(fields, card) {
   return fields.card ? fields : { ...fields, card: card.name, cardUntil: card.until };
 }
 
+const SAME = ['type', 'from', 'to', 'date', 'until'];
+/**
+ * Whether the ticket a phone has checked is the one on this screen. An older phone app does not say which it was.
+ * What the guard answered by hand also counts if one part was misread; a fourthcard's name and date must be for this very ticket.
+ */
+export function sameTicket(told, fields) {
+  const other = SAME.filter((k) => told?.ticket?.[k] && fields[k] && told.ticket[k] !== fields[k]).length;
+  return other <= (told?.card?.name ? 0 : 1);
+}
+
+/** The parts of a ticket that tell it from another, as sent by a phone; or null. */
+export function cleanTicket(ticket) {
+  if (!ticket || typeof ticket !== 'object') return null;
+  return Object.fromEntries(SAME.filter((k) => typeof ticket[k] === 'string').map((k) => [k, ticket[k].slice(0, 60)]));
+}
+
 /** card as sent by a phone: 'none', { name, until } or null. */
 export function cleanCard(card) {
   if (card === 'none') return card;

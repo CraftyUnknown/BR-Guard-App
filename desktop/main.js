@@ -65,10 +65,12 @@ handle('capture', async (id) => {
 
 handle('arm', (on) => {
   armed = on === true;
+  // Loaded now, so that the first click does not wait for it.
+  if (armed) import('@nut-tree-fork/nut-js').catch(() => {});
 });
 
 /** x and y are 0..1 across the captured screen, so image scaling does not matter. */
-handle('click', async (id, x, y) => {
+handle('click', async (id, x, y, again = 0) => {
   if (!armed) return { ok: false, why: 'Automatic clicking is off' };
   if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return { ok: false, why: 'Target is off the screen' };
   const { bounds, scaleFactor } = findDisplay(id);
@@ -84,13 +86,15 @@ handle('click', async (id, x, y) => {
   else if (process.platform === 'linux') point = { x: dip.x * scaleFactor, y: dip.y * scaleFactor };
   const to = new Point(Math.round(point.x), Math.round(point.y));
   // The game only notices the button under the pointer after it has seen the pointer move there.
+  // It looks once a frame, so a slow computer needs longer: more time with each further try.
+  const pause = 60 * (1 + Math.min(3, Number(again) || 0));
   await mouse.setPosition(new Point(to.x - 3, to.y - 3));
-  await wait(60);
+  await wait(pause);
   await mouse.setPosition(to);
-  await wait(60);
+  await wait(pause);
   if (!armed) return { ok: false, why: 'Stopped' };
   await mouse.pressButton(Button.LEFT);
-  await wait(50);
+  await wait(pause + 20);
   await mouse.releaseButton(Button.LEFT);
   return { ok: true };
 });

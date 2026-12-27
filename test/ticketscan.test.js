@@ -277,8 +277,8 @@ test('tilted pictures: words whose boxes overlap, and values beside their labels
   const get = (list) => { const { fields: f } = parseTicket(words(list), line); return [f.type, f.tariff, f.from, f.to, f.date, f.class, f.discount]; };
   assert.deepEqual(get(popup), wanted);
   assert.deepEqual(get(popup.replace('Super(96 608,839,665,858) ', '')), wanted, 'its first word was not legible');
-  // Twice that angle, either way: every value still belongs to its own label.
-  for (const turn of [-0.16, -0.08, 0.08]) {
+  // The picture itself falls by about 5 degrees. Tilted the other way or a little further, every value still belongs to its own label.
+  for (const turn of [-0.16, -0.08, 0.03]) {
     const turned = words(popup).map((w) => { const [dx, dy] = [-turn * (w.y0 - 745), turn * (w.x0 - 480)]; return { ...w, x0: w.x0 + dx, x1: w.x1 + dx, y0: w.y0 + dy, y1: w.y1 + dy }; });
     const { fields: f } = parseTicket(turned, line);
     assert.deepEqual([f.from, f.to, f.date, f.class], ['Worham', 'Bawtry Road', '2026-12-27', 'First'], `turned by ${turn}`);

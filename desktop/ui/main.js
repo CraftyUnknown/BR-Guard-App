@@ -1,6 +1,6 @@
 import '@fontsource-variable/overpass';
 import QRCode from 'qrcode';
-import { chooseClick, withPhone } from '../../shared/auto.js';
+import { chooseClick, sameTicket, withPhone } from '../../shared/auto.js';
 import { doorNotice, DoorTracker, findDoors } from '../../shared/doors.js';
 import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
 import { findAcceptButton, findRejectButton, sameSpots } from '../../shared/ocr-image.js';
@@ -68,7 +68,7 @@ const connection = new Connection({
   other(msg) {
     if (msg.t === 'pair') drawPairing(msg.code);
     if (msg.t === 'desktop-result') note(msg.text);
-    if (msg.t === 'scan' && (msg.card === 'none' || typeof msg.first === 'boolean')) told = { ...msg, at: Date.now() };
+    if (msg.t === 'scan' && (msg.card || typeof msg.first === 'boolean')) told = { ...msg, at: Date.now() };
     // Only the guard can tell that there is no fourthcard or who sits in first class, so that always counts.
     if (msg.t === 'scan' && (config.when === 'phone' || msg.card === 'none' || typeof msg.first === 'boolean')) check(msg);
   },
@@ -240,19 +240,33 @@ async function capture() {
     rgba[i + 2] = bgra[i];
     rgba[i + 3] = 255;
   }
-  const canvas = h('canvas', { width, height });
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.putImageData(new ImageData(rgba, width, height), 0, 0);
-  if (mask) ctx.fillRect(mask.x, mask.y, mask.w, mask.h);
-  const pixels = ctx.getImageData(0, 0, width, height).data;
-  return { canvas, pixels, width, height };
+  if (mask) {
+    const [x0, x1] = [mask.x, mask.x + mask.w].map((v) => Math.max(0, Math.min(width, Math.round(v))));
+    const [y0, y1] = [mask.y, mask.y + mask.h].map((v) => Math.max(0, Math.min(height, Math.round(v))));
+    const black = new Uint32Array(rgba.buffer);
+    const none = new Uint32Array(new Uint8Array([0, 0, 0, 255]).buffer)[0];
+    for (let y = y0; y < y1; y++) black.fill(none, y * width + x0, y * width + x1);
+  }
+  let canvas = null;
+  return {
+    pixels: rgba,
+    width,
+    height,
+    // Only needed for reading; looking for a button is quicker without.
+    get canvas() {
+      if (canvas) return canvas;
+      canvas = h('canvas', { width, height });
+      canvas.getContext('2d', { willReadFrequently: true }).putImageData(new ImageData(rgba, width, height), 0, 0);
+      return canvas;
+    },
+  };
 }
 
 /** A picture with an open ticket on it, or null. */
 async function snap() {
   const shot = await capture();
   const accept = findAcceptButton(shot.pixels, shot.width, shot.height);
-  return accept && { ...shot, accept };
+  return accept && Object.assign(shot, { accept });
 }
 
 async function look(phone) {
@@ -263,29 +277,57 @@ async function look(phone) {
   if (Object.keys(read.panel.tariffs ?? {}).length) panel.seenAt = Date.now();
   if (read.panel.today) Object.assign(panel, { today: read.panel.today, readAt: Date.now() });
   noteTariffs(panel.tariffs, read.panel.tariffs);
-  read.fields = withPhone(read.fields, phone ?? {});
+  if (sameTicket(phone, read.fields)) read.fields = withPhone(read.fields, phone ?? {});
   const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, today: gameToday(panel), tariffs: tariffsNow(panel.tariffs, room.clockOffset) });
   return { shot, read, result, id: JSON.stringify([read.fields, result.status]) };
 }
 
+const middle = (box, shot) => [(box.x0 + box.x1) / 2 / shot.width, (box.y0 + box.y1) / 2 / shot.height];
+const seeThrough = (read) => read.fields.kind === 'smartcard';
+
+/**
+ * Clicks a box of the ticket and watches the game. When nothing happens, it has missed the click and
+ * gets another, as long as it still shows the very same ticket. reacted(shot) tells that it took it.
+ * Returns { ok, why, taken }.
+ */
+async function clickUntil({ shot, read }, box, action, reacted) {
+  for (let again = 0; again < 3; again++) {
+    const res = await window.desktop.click(config.screen, ...middle(box, shot), again);
+    if (!res.ok) return res;
+    for (const end = Date.now() + 1100; Date.now() < end;) {
+      await wait(60);
+      if (reacted(await capture())) return { ok: true, taken: true };
+    }
+    if (!config[action] || !room) return { ok: true, taken: false };
+    const now = await snap();
+    if (!now) return { ok: true, taken: true };
+    // Something else is open by now, or this one has changed: not to be clicked unread.
+    if (!sameSpots(shot, now, read.boxes, seeThrough(read))) return { ok: true, taken: true };
+  }
+  return { ok: true, taken: false };
+}
+
+const rejectButton = (shot) => findRejectButton(shot.pixels, shot.width, shot.height);
+
 /** After the wrong item was clicked: presses "Reject Ticket" at the bottom. True once the button is gone. */
 async function pressReject() {
   let pressed = 0;
-  for (const end = Date.now() + 5000; Date.now() < end;) {
-    await wait(350);
+  let at = 0;
+  for (const end = Date.now() + 5000; Date.now() < end; await wait(60)) {
     if (!config.reject || !room) return false;
     const shot = await capture();
-    const button = findRejectButton(shot.pixels, shot.width, shot.height);
+    const button = rejectButton(shot);
     if (!button) {
       if (pressed) return true;
       continue;
     }
     // It may not take the first click while it is still fading in.
-    if (pressed >= 3) return false;
-    const res = await window.desktop.click(config.screen, (button.x0 + button.x1) / 2 / shot.width, (button.y0 + button.y1) / 2 / shot.height);
+    if (Date.now() - at < 700) continue;
+    if (pressed >= 4) return false;
+    const res = await window.desktop.click(config.screen, ...middle(button, shot), pressed);
     if (!res.ok) return false;
     pressed++;
-    await wait(500);
+    at = Date.now();
   }
   return false;
 }
@@ -326,7 +368,7 @@ async function check(phone = null, manual = false, tries = 20) {
     gone = 0;
     // What the guard said holds for that one ticket only.
     const key = JSON.stringify(['type', 'from', 'to', 'date'].map((k) => first.read.fields[k]));
-    if (told?.key && told.key !== key) {
+    if ((told?.key && told.key !== key) || !sameTicket(told, first.read.fields)) {
       told = null;
       return;
     }
@@ -353,12 +395,20 @@ async function check(phone = null, manual = false, tries = 20) {
     if (wanted.when !== config.when || !config[click.action] || !wanted[click.action]) return;
     // Reading takes a moment. Make sure the very same ticket is still there before clicking.
     const now = await snap();
-    if (!now || !sameSpots(first.shot, now, first.read.boxes)) return;
-    const { box } = click;
-    const res = await window.desktop.click(config.screen, (box.x0 + box.x1) / 2 / now.width, (box.y0 + box.y1) / 2 / now.height);
+    if (!now || !sameSpots(first.shot, now, first.read.boxes, seeThrough(first.read))) return;
     done = { id: first.id, at: Date.now(), tries: same ? done.tries + 1 : 1 };
-    const sentOff = res.ok && click.action === 'reject' ? await pressReject() : true;
-    record(!res.ok ? `Not clicked: ${res.why}` : sentOff ? click.text : `${click.text}. Press “Reject Ticket” yourself`);
+    const { action, box } = click;
+    const res = action === 'smartcard'
+      ? await window.desktop.click(config.screen, ...middle(box, now))
+      : await clickUntil(first, box, action, action === 'accept' ? (shot) => !findAcceptButton(shot.pixels, shot.width, shot.height) : rejectButton);
+    done.at = Date.now();
+    const sentOff = action === 'smartcard' || (res.ok && res.taken && (action === 'accept' || await pressReject()));
+    if (sentOff && res.ok && action !== 'smartcard') {
+      // Answered, so the next passenger may have the very same ticket.
+      const after = await snap();
+      if (!after) [done, counted, told] = [{ id: null, at: 0, tries: 0 }, null, null];
+    }
+    record(!res.ok ? `Not clicked: ${res.why}` : sentOff ? click.text : action === 'accept' ? 'The game did not take the click. Press “Accept Ticket” yourself' : `${click.text}. Press “Reject Ticket” yourself`);
     draw();
     // A scanned smartcard opens its details: carry straight on and judge them.
     if (res.ok && click.action === 'smartcard') setTimeout(() => check(), 900);
@@ -607,7 +657,7 @@ unlockSound();
     const cab = role === 'cab';
     if (room && online && cab && config.follow) await followCab();
     else if (room && online && !cab && config.when === 'watch') await check();
-    await wait(cab ? 1000 : 120);
+    await wait(cab ? 1000 : 60);
   }
 })();
 

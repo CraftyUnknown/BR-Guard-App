@@ -207,7 +207,7 @@ export function openScanner(getRoom, act, record) {
     const pictures = [...new Set([shots.ticket, fields.card && shots.card].filter(Boolean))];
     record({ ...result, type: fields.type, from: fields.from, to: fields.to, details: detailsOf(fields) }, { same: reported !== '', fresh, shots: pictures });
     reported = ticket;
-    if (result.status !== 'check' && getRoom().desktop.online) act({ type: 'scan', status: result.status, card: fields.noCard ? 'none' : fields.card && fields.cardUntil ? { name: fields.card, until: fields.cardUntil } : null, first: fields.inFirst });
+    if (result.status !== 'check' && getRoom().desktop.online) act({ type: 'scan', status: result.status, card: fields.noCard ? 'none' : fields.card && fields.cardUntil ? { name: fields.card, until: fields.cardUntil } : null, first: fields.inFirst, ticket: { type: fields.type, from: fields.from, to: fields.to, date: fields.date, until: fields.until } });
   }
 
   /** Finds the QR code of a ticket sold in the app: { code, box } in picture coordinates, or null. */
