@@ -1,5 +1,6 @@
 import { showDate } from '../../shared/time.js';
 import { h, openDialog } from './dom.js';
+import { drawMarks } from './marks.js';
 
 const STATUS = { valid: 'Valid', invalid: 'Invalid', check: 'Check' };
 const DETAILS = { type: 'Type', from: 'From', to: 'To', date: 'Date', until: 'Valid until', class: 'Class', discount: 'Discount', card: 'Fourthcard', cardUntil: 'Card expiry', passengers: 'Passengers', number: 'Number' };
@@ -35,14 +36,13 @@ function compress({ canvas, boxes }, wrong) {
   small.height = Math.round(canvas.height * k);
   const c = small.getContext('2d');
   c.drawImage(canvas, 0, 0, small.width, small.height);
-  c.strokeStyle = '#ff2d2d';
-  c.lineWidth = 3;
-  for (const b of boxes) if (wrong.includes(b.key)) c.strokeRect(b.x0 * k - 5, b.y0 * k - 5, (b.x1 - b.x0) * k + 10, (b.y1 - b.y0) * k + 10);
+  // As in the live scan. Phones show the picture at about 400 pixels; a little finer, as it is smaller there.
+  drawMarks(c, boxes, { k, x: 0, y: 0 }, wrong, Math.max(small.width, small.height) / 540);
   return new Promise((resolve) => small.toBlob(resolve, 'image/jpeg', 0.72));
 }
 
 let saving = Promise.resolve();
-/** Keeps the pictures of a ticket. shots: [{ canvas, boxes }]; wrong: the fields to mark. Later ones replace earlier ones. */
+/** Keeps the pictures of a ticket. shots: [{ canvas, boxes }]; wrong: the fields at fault. Later ones replace earlier ones. */
 export function savePictures(id, shots, wrong = []) {
   const blobs = Promise.all(shots.map((s) => compress(s, wrong)));
   saving = saving.then(async () => {

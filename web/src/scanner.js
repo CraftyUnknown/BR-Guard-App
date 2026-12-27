@@ -2,17 +2,14 @@ import jsQR from 'jsqr';
 import { readFrame } from '../../shared/scan.js';
 import { lastDay, ticketCode } from '../../shared/sold.js';
 import { TARIFFS, validateTicket } from '../../shared/ticket.js';
-import { TicketScan } from '../../shared/ticketscan.js';
+import { betterShot, shotsFor, TicketScan } from '../../shared/ticketscan.js';
 import { noteTariffs, tariffsNow } from '../../shared/tariffs.js';
 import { gameToday, showDate } from '../../shared/time.js';
 import { h, openDialog } from './dom.js';
 import { detailsOf } from './history.js';
+import { drawMarks, LABELS } from './marks.js';
 import { canvasFromFile, frameFrom, warmUp } from './ocr.js';
 
-const LABELS = {
-  type: 'Type', from: 'From', to: 'To', date: 'Date', until: 'Valid until', card: 'Fourthcard',
-  cardUntil: 'Card expiry', class: 'Class', discount: 'Discount', smartcard: 'Smartcard', qr: 'Ticket', passengers: 'Passengers', number: 'Number',
-};
 const TITLES = { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Scanning' };
 
 // What the game's info panel said last; kept between openings of the scanner.
@@ -30,7 +27,8 @@ export function openScanner(getRoom, act, record) {
   const scan = new TicketScan(judge);
   let lookedForCode = 0;
   let lookedForDetails = 0;
-  let shots = { ticket: null, card: null }; // latest pictures that show them, for the history
+  let shots = { ticket: null, card: null }; // pictures that show most of them, for the history
+  let saved = []; // those of them that the history has
   let shownTariffs = '';
   let popup = null; // the question about first class
   let drawn = null; // the boxes on show: { boxes, placed, wrong }
@@ -193,32 +191,15 @@ export function openScanner(getRoom, act, record) {
     overlay.height = height * ratio;
     const c = overlay.getContext('2d');
     c.scale(ratio, ratio);
-    c.lineWidth = 2.5;
-    c.font = '600 12px "Overpass Variable", sans-serif';
-    for (const b of boxes) {
-      const x = b.x0 * placed.k + placed.x - 4;
-      const y = b.y0 * placed.k + placed.y - 4;
-      const w = (b.x1 - b.x0) * placed.k + 8;
-      const hgt = (b.y1 - b.y0) * placed.k + 8;
-      c.strokeStyle = '#ff2d2d';
-      c.strokeRect(x, y, w, hgt);
-      // Only the item at fault gets a name tag, so the ticket itself stays readable.
-      const label = wrong.includes(b.key) && LABELS[b.key];
-      if (!label) continue;
-      c.fillStyle = 'rgb(255 45 45 / .35)';
-      c.fillRect(x, y, w, hgt);
-      const tw = c.measureText(label).width + 8;
-      c.fillStyle = '#ff2d2d';
-      c.fillRect(x + w - tw, y - 15, tw, 15);
-      c.fillStyle = '#fff';
-      c.fillText(label, x + w - tw + 4, y - 3);
-    }
+    drawMarks(c, boxes, placed, wrong);
   }
 
-  function remember(canvas, { fields, boxes }) {
-    const shot = { canvas, boxes };
-    if (fields.type || fields.from || fields.to) shots.ticket = shot;
-    if (fields.card) shots.card = shot;
+  /** answer: what is known of the ticket by now, from all pictures of it. */
+  function remember(canvas, { fields, boxes }, answer) {
+    if (!Object.keys(answer).length) shots = { ticket: null, card: null }; // it has gone
+    const shot = { canvas, boxes, fields };
+    if (fields.type || fields.from || fields.to) shots.ticket = betterShot(shots.ticket, shot, answer);
+    if (fields.card) shots.card = betterShot(shots.card, shot, answer);
   }
 
   /** Tells the linked computer to check, and if set up, answer, the ticket on its screen. */
@@ -227,9 +208,16 @@ export function openScanner(getRoom, act, record) {
     if (result.status === 'reading') return;
     if (scan.wantsCard || scan.wantsClass) return; // no answer yet
     const ticket = JSON.stringify([result, fields.from, fields.to, fields.type, fields.card]);
-    if (ticket === reported) return;
-    const pictures = [...new Set([shots.ticket, fields.card && shots.card].filter(Boolean))];
-    record({ ...result, type: fields.type, from: fields.from, to: fields.to, details: detailsOf(fields) }, { same: reported !== '', fresh, shots: pictures });
+    const pictures = shotsFor(shots, fields);
+    const checked = { ...result, type: fields.type, from: fields.from, to: fields.to, details: detailsOf(fields) };
+    const kept = saved;
+    saved = pictures;
+    if (ticket === reported) {
+      // Nothing new, but a picture that shows more of it.
+      if (pictures.some((shot, i) => shot !== kept[i])) record(checked, { shots: pictures, only: true });
+      return;
+    }
+    record(checked, { same: reported !== '', fresh, shots: pictures });
     reported = ticket;
     if (result.status !== 'check' && getRoom().desktop.online) act({ type: 'scan', status: result.status, card: fields.noCard ? 'none' : fields.card && fields.cardUntil ? { name: fields.card, until: fields.cardUntil } : null, first: fields.inFirst, ticket: { type: fields.type, from: fields.from, to: fields.to, date: fields.date, until: fields.until } });
   }
@@ -253,7 +241,7 @@ export function openScanner(getRoom, act, record) {
   /** Has the server check a code, once for as long as it stays in view. */
   function useCode({ code, box }, placed, canvas) {
     const again = sold?.code === code;
-    if (!again) shots = { ticket: { canvas, boxes: [{ ...box, key: 'ticket' }] }, card: null };
+    if (!again) shots = { ticket: { canvas, boxes: [box] }, card: null };
     sold = { code, box, placed, seen: Date.now(), result: again ? sold.result : null, answer: again ? sold.answer : null };
     drawBoxes([box], placed, sold.result?.status === 'invalid' ? ['qr'] : []);
     if (again) return;
@@ -282,7 +270,7 @@ export function openScanner(getRoom, act, record) {
     const fields = ticket ? { type: `${ticket.type}, ${ticket.class}`, from: ticket.from, to: ticket.to, date: ticket.date, until: ticket.type === 'Return' ? lastDay(ticket) : undefined, passengers: ticket.passengers, number: ticket.id } : {};
     show({ status, reasons }, fields);
     // Showing the same ticket again on this train is not another one.
-    if (!usedHere) record({ ...result, reasons, type: fields.type, from: fields.from, to: fields.to, details: detailsOf(fields) }, { fresh: !again, same: again, shots: [shots.ticket] });
+    if (!usedHere) record({ ...result, wrong: status === 'invalid' ? ['qr'] : [], reasons, type: fields.type, from: fields.from, to: fields.to, details: detailsOf(fields) }, { fresh: !again, same: again, shots: [shots.ticket] });
   }
 
   /** The part of the video that is visible on screen, at camera resolution. */
@@ -333,7 +321,7 @@ export function openScanner(getRoom, act, record) {
         if (shownTariffs !== JSON.stringify(good())) drawTariffs(); // the hours have changed
         const asked = scan.wantsClass;
         const { fields, result, firm } = scan.add(read.fields, read.sure);
-        remember(canvas, read);
+        remember(canvas, read, fields);
         drawBoxes(read.boxes, placed, result.wrong);
         if (firm) report(result, fields);
         show(firm ? result : { status: 'reading', reasons: ['Hold steady'] }, fields);
@@ -374,7 +362,7 @@ export function openScanner(getRoom, act, record) {
       learn(read.panel);
       const asked = scan.wantsClass;
       const { fields, result } = scan.add(read.fields, true);
-      remember(canvas, read);
+      remember(canvas, read, fields);
       drawBoxes(read.boxes, placeStill(), result.wrong);
       if (result.status === 'reading') result.reasons = [read.boxes.length ? `${result.reasons[0]}. Try a closer photo` : 'No ticket found in this photo'];
       show(result, fields);

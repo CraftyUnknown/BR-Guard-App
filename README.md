@@ -162,7 +162,7 @@ With *Reject invalid tickets* switched on, the computer clicks the wrong item an
 
 Ticket types follow the clock, unless the game's info panel shows otherwise: *Off-Peak* before 06:00 and from 09:30, *Super Off-Peak* 10:00 to 15:30 and 19:30 to 04:30, both all day at weekends, *Anytime* always, and *Advance* at any time but only on its date.
 
-**Menu → Scan history** lists the checked tickets with the camera's pictures, all details and the reason. It stays on your device; starting a new shift clears it.
+**Menu → Scan history** lists the checked tickets with the camera's pictures, all details and the reason. Everything read is outlined on the picture, and what is wrong is filled and named, as in the live scan. It stays on your device; starting a new shift clears it.
 
 On paper tickets the small words above the date decide: *Date of Travel* is the day it is for, *Valid until* the last day. If they cannot be read, the app asks instead of declining.
 
