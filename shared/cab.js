@@ -12,6 +12,15 @@ const time = (text) => {
   return m && parseTime(`${m[1] ?? m[3]}:${m[2] ?? m[4]}`);
 };
 
+// Behind "Expt." a fraction can run into the time: "15:1734" is 15:17 ¾.
+const EXPECTED = /(?<![\d:.])(\d{1,2}):?\s?(\d{2})/;
+// The game counts in quarters of a minute. The reader sees "¾" as "%" or "¥%": that there is one is certain, not which.
+const PART = /[%¥¼½¾/]|\d/;
+const hasPart = (text, pattern) => {
+  const m = pattern.exec(text);
+  return !!m && PART.test(text.slice(m.index + m[0].length));
+};
+
 /**
  * Reads the panel that tells the driver what comes next. It can be anywhere on the screen:
  *   Stop at / Kenwood Palace  18:01½ / Platform 2  Expt. 18:02
@@ -78,14 +87,18 @@ export function parseCab(words, stops, known = []) {
   const label = main.ends ? { ...main.label, h: main.label.h * 1.3 } : main.label;
   const below = segs.filter((s) => s.cy > label.cy && s.cy - label.cy < label.h * 14 && s.x0 > label.x0 - label.h * 2 && s.x0 - label.x0 < label.h * 40);
   const clockSeg = below.find((s) => CLOCK.test(s.text));
-  const expected = below.map((s) => /Exp[a-z]*[.,:]*\s*(\d.*)/i.exec(s.text)?.[1]).map((t) => (t ? time(t) : null)).find((t) => t !== null) ?? null;
+  const [expected, expectedPart] = below.map((s) => /Exp[a-z]*[.,:]*\s*(\d.*)/i.exec(s.text)?.[1]).filter(Boolean).map((t) => {
+    const m = EXPECTED.exec(t);
+    return [m && parseTime(`${m[1]}:${m[2]}`), hasPart(t, EXPECTED)];
+  }).find(([t]) => t !== null) ?? [null, false];
   // "Depart" alone could be anything; the panel has its running clock, a platform or a second part too.
   if (!(clockSeg || expected !== null || blocks.length > 1 || main.platform || (main.kind === 'stop' && names.includes(main.name)))) return null;
 
   // The part with a station that is passed can be above the heading.
-  const timeBeside = ({ under }) => segs
+  const textBeside = ({ under }) => segs
     .filter((s) => s !== clockSeg && s.x0 > label.x0 - label.h * 2 && s.x0 - label.x0 < label.h * 40 && !/Exp/i.test(s.text) && s.x1 > under.x1 - 1 && Math.abs(s.cy - under.cy) < Math.max(s.h, under.h) * 0.6)
-    .map((s) => time(s.text)).find((t) => t !== null) ?? null;
+    .map((s) => s.text).find((t) => time(t) !== null) ?? '';
+  const timeBeside = (block) => time(textBeside(block));
   // On the way, the arrival is next to the station and its departure in the part below.
   // Timetables hold the arrival as the time of the last station.
   const arrives = main.kind === 'stop' && !main.ends ? timeBeside(main) : null;
@@ -123,6 +136,8 @@ export function parseCab(words, stops, known = []) {
     departure,
     times,
     expected,
+    // Whether there is a fraction of a minute behind "Expt." and behind the station's own time
+    parts: { expected: expectedPart, time: hasPart(textBeside(main), TIME) },
     // The middles of the first and the last line on the left edge: the measure for everything around the panel
     anchor: clockSeg && !main.then ? { x: main.label.x0, top: main.label.cy, bottom: clockSeg.cy } : null,
     distance: below.map((s) => parseDistance(s.text)).find((d) => d !== null) ?? null,
@@ -145,16 +160,19 @@ export function addTimes(cab, words, closer, stops, known) {
   if (!again || again.standing !== cab.standing || again.station !== cab.station || again.missing?.name !== cab.missing?.name) return cab;
   const best = { ...cab };
   for (const key of ['arrival', 'departure', 'expected', 'clock']) best[key] = again[key] ?? cab[key];
+  best.parts = { expected: cab.parts.expected || again.parts.expected, time: cab.parts.time || again.parts.time };
   if (cab.missing) best.missing = { ...cab.missing, time: again.missing.time ?? cab.missing.time, arrival: again.missing.arrival ?? cab.missing.arrival };
   return best;
 }
 
 /**
  * Whole minutes late: on the way, the train is expected ("Expt.") after its arrival time; or its
- * departure time has gone by and it is still there. A half minute counts as a whole one.
+ * departure time has gone by and it is still there. A half minute counts as a whole one, and
+ * without a delay the game shows no "Expt.", so on the way there is at least one.
  */
-export function cabDelay({ expected, clock, standing = false }, departure, arrival = null, last = false) {
-  const late = expected === null ? 0 : wrap(expected - (standing ? departure : arrival ?? departure));
+export function cabDelay({ expected, clock, standing = false, parts = {} }, departure, arrival = null, last = false) {
+  const whole = expected === null ? -1 : wrap(expected - (standing ? departure : arrival ?? departure));
+  const late = whole < 0 ? 0 : Math.max(standing ? 0 : 1, Math.round(whole + (parts.expected ? 0.5 : 0) - (parts.time && !standing ? 0.5 : 0)));
   // Nothing departs from the last station, and hours past means a different day or service.
   const waited = last || clock === null ? 0 : wrap(clock - departure);
   return Math.max(0, late, waited > 180 ? 0 : waited);
@@ -188,6 +206,7 @@ export class CabTracker {
     this.lacks = new Votes(3);
     this.platform = null;
     this.expected = { station: null, standing: false, time: null, missed: 0 };
+    this.parts = { station: null, expected: null, whole: 0, time: 0 };
     this.reported = { station: null, delay: 0 };
     this.tracks = new Map();
   }
@@ -200,6 +219,18 @@ export class CabTracker {
       this.tracks.set(name, platform);
     }
     return sure;
+  }
+
+  /** The small fractions are missed now and then: one stays for its minute until three looks lack it. */
+  #parts({ station, expected, parts = {} }) {
+    if (this.parts.station !== station) this.parts = { station, expected: null, whole: 0, time: 0 };
+    const p = this.parts;
+    if (parts.time) p.time++;
+    if (expected !== null) {
+      if (parts.expected) Object.assign(p, { expected, whole: 0 });
+      else if (expected !== p.expected || ++p.whole >= 3) p.expected = null;
+    }
+    return { expected: p.expected !== null && p.expected === this.expected.time, time: p.time >= 2 };
   }
 
   /** Returns the station to add to the timetable once three readings agree on its time. */
@@ -235,8 +266,9 @@ export class CabTracker {
     // "Expt." is easier to miss than to misread, so it only counts as gone after three looks without it.
     const same = this.expected.station === cab.station && this.expected.standing === cab.standing;
     if (cab.expected !== null || !same || ++this.expected.missed >= 3) this.expected = { station: cab.station, standing: cab.standing, time: cab.expected, missed: 0 };
+    const parts = this.#parts(cab);
     const arrives = arrivalBefore(stop.arrival, time) ?? arrivalBefore(cab.arrival, time);
-    let delay = cabDelay({ ...cab, expected: this.expected.time }, time, arrives, cab.ends || stop === stops.at(-1));
+    let delay = cabDelay({ ...cab, expected: this.expected.time, parts }, time, arrives, cab.ends || stop === stops.at(-1));
     // "Expt." goes away once the train has arrived, but it still arrived that late.
     if (cab.there && this.expected.time === null && this.reported.station === cab.station) delay = Math.max(delay, this.reported.delay);
     const key = `${cab.station}|${delay}`;
@@ -244,6 +276,6 @@ export class CabTracker {
     this.key = key;
     if (this.count < (this.expected.time === null ? 3 : 2)) return null;
     this.reported = { station: cab.station, delay };
-    return { station: cab.station, delay, standing: cab.standing, platforms, arrival: sameArrival ? arrivalBefore(cab.arrival, time) : null, departure, clock: steady ? cab.clock : null };
+    return { station: cab.station, delay, standing: cab.standing, there: cab.there === true, platforms, arrival: sameArrival ? arrivalBefore(cab.arrival, time) : null, departure, clock: steady ? cab.clock : null };
   }
 }

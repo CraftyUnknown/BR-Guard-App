@@ -561,7 +561,7 @@ async function followCab() {
     if (reading) {
       const platform = reading.platforms[reading.station];
       cabNote = { ok: true, text: `${cab.standing ? 'Standing at ' : cab.ends ? 'Terminates at ' : cab.passing && room.stops.find((s) => s.name === reading.station)?.pass ? 'Passes ' : ''}${reading.station}${platform ? `, platform ${platform}` : ''}. ${cab.standing ? `Departs ${formatTime(reading.departure ?? room.stops.find((s) => s.name === reading.station).time)}. ` : ''}${describeDelay(reading.delay)}` };
-      const key = JSON.stringify([reading.station, reading.delay, reading.platforms, reading.arrival, reading.departure]);
+      const key = JSON.stringify([reading.station, reading.delay, reading.there, reading.platforms, reading.arrival, reading.departure]);
       if ((key !== sent.key || Date.now() - sent.at > 20_000) && connection.act({ type: 'cab', ...reading })) sent = { key, at: Date.now() };
     }
     if (before !== cabNote.text) draw();

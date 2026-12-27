@@ -106,6 +106,21 @@ test('a delay at a station the train passes counts from there on', () => {
   assert.equal(room.stops[room.next].name, 'Leaton');
 });
 
+test('the clock does not end the trip while the driver’s screen shows the train on its way', () => {
+  const { rooms, room, clock } = open('22:13');
+  room.online.cab = {};
+  const last = room.stops.length - 1;
+  const report = (more) => rooms.syncCab(room, { station: room.stops[last].name, delay: 1, platforms: {}, ...more });
+  const over = room.stops[last].time + 3;
+  clock.now = at(`${Math.floor(over / 60)}:${String(over % 60).padStart(2, '0')}`);
+  report({ there: false });
+  rooms.tick();
+  assert.deepEqual([room.next, room.stops[last].delay], [last, 1]);
+  report({ there: true });
+  rooms.tick();
+  assert.equal(room.next, last + 1, 'at the platform');
+});
+
 test('passed stations keep their delay', () => {
   const { rooms, room } = open('22:13');
   const report = (station, delay, standing) => rooms.syncCab(room, { station, delay, standing, platforms: {} });
