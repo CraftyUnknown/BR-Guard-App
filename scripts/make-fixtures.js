@@ -1,6 +1,6 @@
 // Regenerates test/fixtures/*.json: OCR words read from game screenshots.
 // Usage: node scripts/make-fixtures.js <folder with img1.png ... img6.png>   (needs `npm i --no-save sharp`)
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import sharp from 'sharp';
 import { createWorker } from 'tesseract.js';
 import { channelPass, findAcceptButton, lightText, textColour, wordsFrom } from '../shared/ocr-image.js';
@@ -35,7 +35,7 @@ for (let i = 1; i <= 6; i++) {
         .png()
         .toBuffer();
       const sized = await sharp(crop).resize({ width: target }).raw().toBuffer({ resolveWithObject: true });
-      const png = await sharp(Buffer.from(channelPass(sized.data, pass)), { raw: { width: sized.info.width, height: sized.info.height, channels: 1 } }).png().toBuffer();
+      const png = await sharp(Buffer.from(pass === 'light' ? lightText(sized.data, sized.info.width, sized.info.height) : channelPass(sized.data, pass)), { raw: { width: sized.info.width, height: sized.info.height, channels: 1 } }).png().toBuffer();
       const k = w / target;
       const words = wordsFrom((await worker.recognize(png, {}, { blocks: true })).data).map((o) => ({
         ...o,
@@ -57,7 +57,7 @@ for (let i = 1; i <= 6; i++) {
 }
 
 // The driver's panel, from cab.jpg in the same folder
-{
+if (existsSync(`${dir}/cab.jpg`)) {
   const { data, info } = await sharp(`${dir}/cab.jpg`).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const png = await sharp(Buffer.from(lightText(data, info.width, info.height)), { raw: { width: info.width, height: info.height, channels: 1 } }).png().toBuffer();
   const words = wordsFrom((await worker.recognize(png, {}, { blocks: true })).data);

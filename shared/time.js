@@ -45,6 +45,20 @@ export function ukToday(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(now);
 }
 
+/**
+ * The day it is in the game, which goes by the UK's. Its info panel only has a say around midnight,
+ * where its day may change a little earlier or later. At any other time a different day there was
+ * misread or is from yesterday. seen: { today, readAt } as read from the panel.
+ */
+export function gameToday({ today = null, readAt = 0 } = {}, now = Date.now()) {
+  const uk = ukToday(new Date(now));
+  const minutes = ukMinutes(now);
+  if (!today || now - readAt > 15 * 60_000 || (minutes >= 120 && minutes < 1320)) return uk;
+  const then = ukToday(new Date(readAt));
+  const apart = [-1, 1].find((n) => addDays(then, n) === today);
+  return apart ? addDays(uk, apart) : uk;
+}
+
 /** Minutes since midnight in the UK, which is the time the game's clock shows. */
 export function ukMinutes(now = Date.now()) {
   const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now).split(':');

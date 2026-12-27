@@ -8,7 +8,7 @@ import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
 import { DriveTracker, driveAreas, parseDistance, parseSignal, signalAspect, signalCorner, signalLetters, signalPlace, signalStep } from '../../shared/drive.js';
 import { DEPOTS, STATIONS } from '../../shared/network.js';
-import { describeDelay, formatTime, ukToday, zoneShift } from '../../shared/time.js';
+import { describeDelay, formatTime, gameToday, zoneShift } from '../../shared/time.js';
 import { chime, unlockSound } from '../../web/src/alerts.js';
 import { driveView } from '../../web/src/drive.js';
 import { h, store, toast } from '../../web/src/dom.js';
@@ -22,7 +22,7 @@ import { readSignalName } from './signalname.js';
 const app = document.getElementById('app');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Clicking is always off after a start; only the harmless choices are remembered.
-const config = { accept: false, reject: false, smartcard: false, trigger: 'phone', follow: true, add: true, drive: true, braking: 'normal', brakeSound: true, danger: true, signal: true, overlay: false, corner: 'top', screen: '', ...store.get('desktop') };
+const config = { accept: false, reject: false, smartcard: false, when: 'watch', follow: true, add: true, drive: true, braking: 'normal', brakeSound: true, danger: true, signal: true, overlay: false, corner: 'top', screen: '', ...store.get('desktop') };
 Object.assign(config, { accept: false, reject: false, smartcard: false });
 
 let room = null;
@@ -31,10 +31,10 @@ let online = false;
 let screens = [];
 let verdict = { status: 'reading', reasons: ['No ticket checked yet'] };
 const log = [];
-const panel = { tariffs: {}, seenAt: 0 };
+const panel = { tariffs: {}, seenAt: 0, today: null, readAt: 0 };
 
 const anyAuto = () => config.accept || config.reject || config.smartcard;
-const remember = () => store.set('desktop', { trigger: config.trigger, follow: config.follow, add: config.add, drive: config.drive, braking: config.braking, brakeSound: config.brakeSound, danger: config.danger, signal: config.signal, overlay: config.overlay, corner: config.corner, screen: config.screen });
+const remember = () => store.set('desktop', { when: config.when, follow: config.follow, add: config.add, drive: config.drive, braking: config.braking, brakeSound: config.brakeSound, danger: config.danger, signal: config.signal, overlay: config.overlay, corner: config.corner, screen: config.screen });
 
 const connection = new Connection({
   joined(seat) {
@@ -67,8 +67,9 @@ const connection = new Connection({
   other(msg) {
     if (msg.t === 'pair') drawPairing(msg.code);
     if (msg.t === 'desktop-result') note(msg.text);
+    if (msg.t === 'scan' && (msg.card === 'none' || typeof msg.first === 'boolean')) told = { ...msg, at: Date.now() };
     // Only the guard can tell that there is no fourthcard or who sits in first class, so that always counts.
-    if (msg.t === 'scan' && (config.trigger === 'phone' || msg.card === 'none' || typeof msg.first === 'boolean')) check(msg);
+    if (msg.t === 'scan' && (config.when === 'phone' || msg.card === 'none' || typeof msg.first === 'boolean')) check(msg);
   },
 });
 
@@ -158,7 +159,7 @@ function draw() {
       h('input', { type: 'checkbox', checked: config[key], onchange: (e) => { config[key] = e.target.checked; remember(); announce(); draw(); } }),
       h('strong', {}, title), h('span', {}, text));
   const trigger = (value, text) =>
-    h('label.option', {}, h('input', { type: 'radio', name: 'trigger', checked: config.trigger === value, onchange: () => { config.trigger = value; remember(); draw(); } }), h('strong', {}, text));
+    h('label.option', {}, h('input', { type: 'radio', name: 'trigger', checked: config.when === value, onchange: () => { config.when = value; remember(); draw(); } }), h('strong', {}, text));
 
   const screenPicker = () =>
     screens.length > 1 ? h('select', { 'aria-label': 'Screen the game is on', onchange: (e) => { config.screen = e.target.value; remember(); showOverlay(); } }, ...screens.map((s) => h('option', { value: s.id, selected: s.id === config.screen }, s.label))) : null;
@@ -181,8 +182,8 @@ function draw() {
       option('smartcard', 'Scan smartcards', 'Clicks the card so its details open'),
       h('p.warning', {}, 'Automatic clicking may break Roblox’s or the game’s rules and could cost you your account. Press F8 to stop at any time. Doubtful tickets are always left to you.')),
     h('section', {}, h('h2', {}, 'When to check'),
-      trigger('phone', 'When the phone has checked a ticket'),
-      trigger('watch', 'All the time, by watching this screen'),
+      trigger('watch', 'Every ticket, by watching this screen'),
+      trigger('phone', 'Only when the phone has checked a ticket'),
       screenPicker(),
       h('button', { onclick: () => check(null, true) }, 'Check this screen now')),
     h('section', {}, h('h2', {}, 'Recent'), log.length ? h('ol.log', {}, ...log.map((l) => h('li', {}, h('time', {}, l.at), l.text))) : h('p.hint', {}, 'Nothing yet')),
@@ -257,13 +258,12 @@ async function look(phone) {
   const shot = await snap();
   if (!shot) return null;
   const withPanel = Date.now() - panel.seenAt > 15_000;
-  const read = { ...(await readFrame(frameFrom(shot.canvas), room.stops, { withPanel })), accept: shot.accept };
+  const read = { ...(await readFrame(frameFrom(shot.canvas), room.stops, { withPanel, today: gameToday(panel) })), accept: shot.accept };
   if (Object.keys(read.panel.tariffs ?? {}).length) panel.seenAt = Date.now();
-  if (read.panel.today) panel.today = read.panel.today;
-  if (read.panel.returnsUntil) panel.returnsUntil = read.panel.returnsUntil;
+  if (read.panel.today) Object.assign(panel, { today: read.panel.today, readAt: Date.now() });
   Object.assign(panel.tariffs, read.panel.tariffs);
   read.fields = withPhone(read.fields, phone ?? {});
-  const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, today: panel.today ?? ukToday(), returnsUntil: panel.returnsUntil, tariffs: panel.tariffs });
+  const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, today: gameToday(panel), tariffs: panel.tariffs });
   return { shot, read, result, id: JSON.stringify([read.fields, result.status]) };
 }
 
@@ -292,10 +292,13 @@ async function pressReject() {
 let busy = false;
 let done = { id: null, at: 0, tries: 0 };
 let counted = null;
+let told = null; // what the guard said about the ticket on the screen: no fourthcard, or whether in first class
+let gone = 0;
 
 /** One full check: read, decide, make sure nothing changed, then click. phone: { status, card } as checked there. */
 async function check(phone = null, manual = false, tries = 20) {
   if (!room || role !== 'desktop') return;
+  if (phone && (phone.card === 'none' || typeof phone.first === 'boolean')) told = { ...phone, at: Date.now() };
   if (busy) {
     // The guard's answer must not get lost behind a look that is still going on.
     if (phone && tries > 0) setTimeout(() => check(phone, manual, tries - 1), 250);
@@ -305,14 +308,28 @@ async function check(phone = null, manual = false, tries = 20) {
   busy = true;
   const wanted = { ...config };
   try {
-    const first = await look(phone);
+    const first = await look({ ...told, ...phone });
     if (!first) {
+      // The next passenger may well have the same ticket.
+      if (++gone >= 2) {
+        done = { id: null, at: 0, tries: 0 };
+        counted = null;
+        if (told && (told.key || Date.now() - told.at > 3000)) told = null;
+      }
       if (manual || phoneStatus) {
         verdict = { status: 'reading', reasons: ['No open ticket found on this screen'] };
         draw();
       }
       return;
     }
+    gone = 0;
+    // What the guard said holds for that one ticket only.
+    const key = JSON.stringify(['type', 'from', 'to', 'date'].map((k) => first.read.fields[k]));
+    if (told?.key && told.key !== key) {
+      told = null;
+      return;
+    }
+    if (told && first.read.fields.from && first.read.fields.to) told.key = key;
     if (JSON.stringify(verdict) !== JSON.stringify(first.result)) {
       verdict = first.result;
       draw();
@@ -332,7 +349,7 @@ async function check(phone = null, manual = false, tries = 20) {
     const same = done.id === first.id && Date.now() - done.at < 15_000;
     if (same && (done.tries >= 2 || Date.now() - done.at < 3000)) return;
     // Settings changed while reading: this check no longer counts.
-    if (wanted.trigger !== config.trigger || !config[click.action] || !wanted[click.action]) return;
+    if (wanted.when !== config.when || !config[click.action] || !wanted[click.action]) return;
     // Reading takes a moment. Make sure the very same ticket is still there before clicking.
     const now = await snap();
     if (!now || !sameSpots(first.shot, now, first.read.boxes)) return;
@@ -546,7 +563,7 @@ unlockSound();
   for (;;) {
     const cab = role === 'cab';
     if (room && online && cab && config.follow) await followCab();
-    else if (room && online && !cab && config.trigger === 'watch') await check();
+    else if (room && online && !cab && config.when === 'watch') await check();
     await wait(cab ? 1000 : 120);
   }
 })();

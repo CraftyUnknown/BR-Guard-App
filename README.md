@@ -155,6 +155,8 @@ With the guard's PC linked, pressing **Z** or **Y** sends the driver "Depart" fo
 
 With *Reject invalid tickets* switched on, the computer clicks the wrong item and then **Reject Ticket** at the bottom.
 
+A smartcard's *Ticket Details* can be scanned from close up; they need not be in view as a whole with the card, only their row names.
+
 If the ticket and the fourthcard are in view together, both are checked in one go.
 
 | Result | Meaning |
@@ -171,6 +173,6 @@ It cannot tell whether the photo on a fourthcard matches the passenger. The rule
 
 ## Automatic clicking
 
-Off by default and off again after every start. It only clicks when the green *Accept Ticket* button is on screen, the result is certain, and the ticket has not changed since it was read. **F8** stops it at once.
+Off by default and off again after every start. It only clicks when the green *Accept Ticket* button is on screen, the result is certain, and the ticket has not changed since it was read. Every ticket that opens on the screen is checked and answered by itself; the phone is only needed for what the computer cannot know, such as *No Fourthcard*. If you prefer, choose *Only when the phone has checked a ticket*. **F8** stops it at once.
 
 > Roblox and the game may treat automated clicks as cheating. Using this can get your account banned. That risk is yours.

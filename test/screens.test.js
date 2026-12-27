@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { mergePasses } from '../shared/ocr-image.js';
 import { readFrame } from '../shared/scan.js';
-import { validateTicket } from '../shared/ticket.js';
+import { parseTicket, validateTicket } from '../shared/ticket.js';
 import { formatTime } from '../shared/time.js';
 import { STATIONS as KNOWN } from '../shared/network.js';
 import { fillGaps, parseTimetable } from '../shared/timetable.js';
@@ -111,3 +111,18 @@ for (const [how, quick] of [['quick', true], ['slow', false]]) {
     assert.deepEqual(verdict, { status: 'valid', reasons: [] });
   });
 }
+
+test('a scanned smartcard is read from close up, where its blue strip is cut off or not found', async () => {
+  // As seen by a phone's camera: soft, tilted and a little dark
+  const views = JSON.parse(readFileSync(new URL('./fixtures/smartcard-close.json', import.meta.url)));
+  for (const [name, { width, height, cards, reads }] of Object.entries(views)) {
+    const frame = { width, height, accept: null, cards: () => cards, colourOf: () => null, ocr: async (rect, _target, pass) => reads.find((r) => r.pass === pass && r.rect === Object.values(rect).slice(0, 4).join()).words };
+    const { fields } = await readFrame(frame, ['Worham', 'Marblethorpe', 'Bawtry Road'].map((n) => ({ name: n })), { search: false });
+    assert.deepEqual([fields.kind, fields.type, fields.from, fields.to, fields.date, fields.class, fields.discount], ['smartcard', 'Super Off-Peak Return', 'Worham', 'Bawtry Road', '2026-12-27', 'First', null], name);
+  }
+});
+
+test('a travel date that lost one slash is still that date', () => {
+  const date = (text) => parseTicket([{ text: 'Travel', conf: 90, x0: 0, y0: 0, x1: 50, y1: 14 }, { text: 'Date', conf: 90, x0: 55, y0: 0, x1: 90, y1: 14 }, { text, conf: 90, x0: 130, y0: 0, x1: 220, y1: 14 }]).fields.date;
+  assert.deepEqual(['27/12/2026', '2712/2026', '27/122026', '27122026', '9912/2026'].map(date), ['2026-12-27', '2026-12-27', '2026-12-27', undefined, undefined]);
+});

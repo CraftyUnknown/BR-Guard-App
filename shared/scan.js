@@ -1,5 +1,6 @@
 import { mergePasses } from './ocr-image.js';
-import { parseTicket } from './ticket.js';
+import { findDate, parseTicket } from './ticket.js';
+import { addDays } from './time.js';
 
 const BOTH = ['grey', 'min'];
 const clamp = ({ x0, y0, x1, y1 }, { width, height }) => ({
@@ -74,6 +75,73 @@ function panelArea({ x0, y0, x1, y1 }, frame) {
   return clamp({ x0: x0 - h * 0.2, y0: y1 + h * 1.5, x1: x1 + h * 0.4, y1: frame.height }, frame);
 }
 
+/**
+ * A single wrong digit makes a good ticket invalid. So a date that speaks against the ticket is read
+ * again from close by in other ways; what most of them say counts, and with no majority it is left open.
+ */
+async function confirmDates({ fields, boxes }, frame, today) {
+  const against = {
+    date: (d) => d !== today,
+    until: (d) => d < today || d > addDays(today, 30),
+    cardUntil: (d) => d < today,
+  };
+  for (const [key, bad] of Object.entries(against)) {
+    const at = boxes.find((b) => b.key === key);
+    if (!at || !fields[key] || !bad(fields[key])) continue;
+    const h = at.y1 - at.y0;
+    const rect = clamp({ x0: at.x0 - h, y0: at.y0 - h * 0.6, x1: at.x1 + h, y1: at.y1 + h * 0.6 }, frame);
+    const size = Math.max(300, Math.round(((rect.x1 - rect.x0) * 34) / h)); // letters 34 dots high
+    const again = await Promise.all([['grey', size], ['min', size * 1.3], ['light', size]].map(([pass, target]) => frame.ocr(rect, Math.round(target), pass)));
+    const votes = new Map([[fields[key], 1]]);
+    for (const words of again) {
+      const iso = findDate([...words].sort((a, b) => a.x0 - b.x0).map((w) => w.text).join(' '))?.iso;
+      if (iso) votes.set(iso, (votes.get(iso) ?? 0) + 1);
+    }
+    const [first, second] = [...votes].sort((a, b) => b[1] - a[1]);
+    if (first[1] > (second?.[1] ?? 0)) fields[key] = first[0];
+    else {
+      delete fields[key];
+      boxes.splice(boxes.indexOf(at), 1);
+    }
+  }
+}
+
+const DETAILS = ['type', 'from', 'to', 'date', 'class', 'discount'];
+const complete = ({ fields }) => fields.kind === 'smartcard' && DETAILS.every((k) => fields[k] !== undefined);
+
+/** Where a scanned smartcard's Ticket Details open: below its blue strip and to the right. */
+function detailsArea({ x0, y0, x1, y1 }, frame) {
+  const w = x1 - x0;
+  // From close up the strip is cut off or half covered, and then its width says nothing.
+  if (x0 < frame.width * 0.02 || x1 > frame.width * 0.98) return clamp({ x0: 0, y0: y0 - w * 0.02, x1: frame.width, y1: frame.height }, frame);
+  return clamp({ x0, y0: y0 - w * 0.02, x1: x0 + w * 2.15, y1: y1 + w * 1.05 }, frame);
+}
+
+/**
+ * The Ticket Details of a smartcard: white letters on a see-through panel, so there is no card to
+ * find by colour. Looks for them in area, then once more from close by if something is missing.
+ */
+async function readDetails(frame, stops, area) {
+  const wide = area.x1 - area.x0;
+  const words = await frame.ocr(area, Math.min(1400, Math.max(900, wide)), 'light');
+  let result = parseTicket(words, stops, frame.colourOf);
+  if (result.fields.kind !== 'smartcard') return null;
+  const region = cardRegion(words, result.boxes, frame.width, frame.height);
+  if (region && !complete(result)) {
+    const size = region.x1 - region.x0;
+    const closer = await frame.ocr(region, Math.min(1500, Math.max(800, size * 1.6)), 'light');
+    result = parseTicket(mergePasses([closer, words]), stops, frame.colourOf);
+  }
+  result.fields.smartcardSeen = true;
+  return { ...result, region: region && { ...region, details: true } };
+}
+
+async function readPanel(frame) {
+  if (!frame.accept) return [];
+  const area = panelArea(frame.accept, frame);
+  return area.y1 - area.y0 > 20 ? frame.ocr(area, 750, 'grey') : [];
+}
+
 /** Quick way: cards found by colour, each read once, all at the same time. */
 async function readCards(frame, stops, withPanel) {
   const cards = frame.cards();
@@ -81,17 +149,13 @@ async function readCards(frame, stops, withPanel) {
   const jobs = cards.map((c) => {
     const w = c.x1 - c.x0;
     if (c.kind === 'smartcard') {
-      // Once scanned, its Ticket Details open below and to the right.
-      return frame.ocr(clamp({ x0: c.x0, y0: c.y0 - w * 0.02, x1: c.x0 + w * 2.15, y1: c.y1 + w * 1.05 }, frame), 1200, 'min');
+      return frame.ocr(detailsArea(c, frame), 1200, 'light');
     }
     const wide = w > (c.y1 - c.y0) * 1.2;
     const pad = w * (wide ? 0.1 : 0.02); // the header of a wide ticket is missed when cut too close
     return frame.ocr(clamp({ x0: c.x0 - pad, y0: c.y0 - pad, x1: c.x1 + pad, y1: c.y1 + pad }, frame), wide ? 900 : 850, c.bright ? 'grey' : 'min');
   });
-  if (withPanel && frame.accept) {
-    const area = panelArea(frame.accept, frame);
-    if (area.y1 - area.y0 > 20) jobs.push(frame.ocr(area, 750, 'grey'));
-  }
+  if (withPanel) jobs.push(readPanel(frame));
   const result = parseTicket((await Promise.all(jobs)).flat(), stops, frame.colourOf);
   const { fields } = result;
   const smartcard = cards.find((c) => c.kind === 'smartcard');
@@ -114,16 +178,36 @@ async function readCards(frame, stops, withPanel) {
  *   passes                        the passes worth making when searching (default both)
  * Options: withPanel also reads the info panel; search allows the slow look over the whole
  * picture when no card was found; region is where that search found a ticket last time.
+ * details also looks for the popup of a scanned smartcard when no card was found by colour.
+ * today: the day in the game; dates that speak against a ticket are then read twice.
  * In the result, `sure` means every field was read with high confidence.
  */
-export async function readFrame(frame, stops, { withPanel = true, search = true, region = null } = {}) {
-  const look = async (rect, target) => mergePasses(await Promise.all((frame.passes ?? BOTH).map((p) => frame.ocr(rect, target, p))));
+export async function readFrame(frame, stops, { withPanel = true, search = true, details = true, region = null, today = null } = {}) {
+  const look = async (rect, target, passes = frame.passes ?? BOTH) => mergePasses(await Promise.all(passes.map((p) => frame.ocr(rect, target, p))));
   const finish = async (result, area = null) => {
-    await fillGaps(result, look, stops, frame);
+    await fillGaps(result, result.fields.kind === 'smartcard' ? (rect, target) => look(rect, target, ['light']) : look, stops, frame);
+    if (today) await confirmDates(result, frame, today);
     return { ...result, region: area, sure: result.boxes.length > 0 && result.boxes.every((b) => b.conf >= 80) };
   };
 
   const quick = await readCards(frame, stops, withPanel);
+  // A smartcard that is not scanned yet has no details to look for.
+  const half = quick?.fields.kind === 'smartcard' && !complete(quick);
+  if (quick && !half) return finish(quick);
+  if (half || region?.details || (details && !region)) {
+    const popup = await readDetails(frame, stops, region?.details ? region : { x0: 0, y0: 0, x1: frame.width, y1: frame.height });
+    if (popup) {
+      const panel = quick ?? { panel: withPanel ? parseTicket(await readPanel(frame), stops, frame.colourOf).panel : {} };
+      if (search && popup.fields.discount && !quick) {
+        // Its fourthcard may lie beside it.
+        const beside = parseTicket(await look({ x0: 0, y0: 0, x1: frame.width, y1: frame.height }, Math.min(frame.width, 2200)), stops, frame.colourOf);
+        for (const key of ['card', 'cardUntil']) if (beside.fields[key]) popup.fields[key] = beside.fields[key];
+        popup.boxes.push(...beside.boxes.filter((b) => ['card', 'cardUntil'].includes(b.key)));
+      }
+      return finish({ ...popup, panel: panel.panel }, popup.region);
+    }
+    if (region?.details) region = null; // it has gone
+  }
   if (quick) return finish(quick);
   if (!region && !search) return { fields: {}, boxes: [], panel: {}, region: null, sure: false };
 

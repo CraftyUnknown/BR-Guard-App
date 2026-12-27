@@ -3,7 +3,7 @@ import { readFrame } from '../../shared/scan.js';
 import { lastDay, ticketCode } from '../../shared/sold.js';
 import { TARIFFS, validateTicket } from '../../shared/ticket.js';
 import { TicketScan } from '../../shared/ticketscan.js';
-import { showDate, ukToday } from '../../shared/time.js';
+import { gameToday, showDate } from '../../shared/time.js';
 import { h, openDialog } from './dom.js';
 import { canvasFromFile, frameFrom, warmUp } from './ocr.js';
 
@@ -14,7 +14,7 @@ const LABELS = {
 const TITLES = { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Scanning' };
 
 // What the game's info panel said last; kept between openings of the scanner.
-const panel = { today: null, returnsUntil: null, readAt: 0, seenAt: 0, tariffs: { anytime: true, offpeak: true, superoffpeak: true } };
+const panel = { today: null, readAt: 0, seenAt: 0, tariffs: { anytime: true, offpeak: true, superoffpeak: true } };
 
 export function openScanner(getRoom, act, record) {
   let running = true;
@@ -26,6 +26,7 @@ export function openScanner(getRoom, act, record) {
   let reported = '';
   const scan = new TicketScan(judge);
   let lookedForCode = 0;
+  let lookedForDetails = 0;
   let popup = null; // the question about first class
   let drawn = null; // the boxes on show: { boxes, placed, wrong }
   let sold = null; // the QR ticket on show: { code, seen, placed, box }
@@ -85,7 +86,6 @@ export function openScanner(getRoom, act, record) {
 
   function learn(seen) {
     if (seen.today) Object.assign(panel, { today: seen.today, readAt: Date.now() });
-    if (seen.returnsUntil) panel.returnsUntil = seen.returnsUntil;
     if (seen.tariffs) {
       panel.seenAt = Date.now();
       Object.assign(panel.tariffs, seen.tariffs);
@@ -95,13 +95,11 @@ export function openScanner(getRoom, act, record) {
 
   function judge(fields) {
     const { stops, next, skipped } = getRoom();
-    const fresh = Date.now() - panel.readAt < 15 * 60_000;
     return validateTicket(fields, {
       stops,
       next,
       skipped,
-      today: (fresh && panel.today) || ukToday(),
-      returnsUntil: (fresh && panel.returnsUntil) || undefined,
+      today: gameToday(panel),
       tariffs: panel.tariffs,
     });
   }
@@ -277,8 +275,11 @@ export function openScanner(getRoom, act, record) {
       try {
         // Searching the whole picture is slow, so with no card in view it is only done now and then.
         const search = Date.now() - searched > 4000;
-        const read = await readFrame(frameFrom(canvas), getRoom().stops, { search, region: search ? null : region, withPanel: Date.now() - panel.seenAt > 15_000 });
+        // The popup of a smartcard cannot be found by its colour, but is read in one go.
+        const details = Date.now() - lookedForDetails > 1000;
+        const read = await readFrame(frameFrom(canvas), getRoom().stops, { search, details, today: gameToday(panel), region: search ? null : region, withPanel: Date.now() - panel.seenAt > 15_000 });
         if (search && !read.sure) searched = Date.now();
+        if (details) lookedForDetails = Date.now();
         if (!running) return;
         if (turn !== photo) continue;
         region = read.boxes.length ? read.region : null;
@@ -320,7 +321,7 @@ export function openScanner(getRoom, act, record) {
         return useCode(code, placeStill());
       }
       sold = null;
-      const read = await readFrame(frameFrom(canvas), getRoom().stops);
+      const read = await readFrame(frameFrom(canvas), getRoom().stops, { today: gameToday(panel) });
       if (!running || turn !== photo) return;
       learn(read.panel);
       const asked = scan.wantsClass;

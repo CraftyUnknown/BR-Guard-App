@@ -21,8 +21,9 @@ const TYPES = Object.keys(KINDS).flatMap((tariff) =>
 const isLabel = (s, label, min = 0.8) => similarity(s.text, label) >= min;
 const box = ({ x0, y0, x1, y1 }) => ({ x0, y0, x1, y1 });
 
-function findDate(text) {
-  let m = /(\d{2})\s?\/\s?(\d{2})\s?\/\s?(\d{4})/.exec(text);
+export function findDate(text) {
+  // One of the two slashes is easily lost: "2712/2026"
+  let m = /(\d{2})\s?\/\s?(\d{2})\s?\/\s?(\d{4})/.exec(text) ?? /(?<!\d)(\d{2})(?:(\d{2})\s?\/|\s?\/\s?(\d{2}))\s?(\d{4})(?!\d)/.exec(text)?.filter((v) => v !== undefined);
   if (m) return { iso: isoDate(+m[3], +m[2], +m[1]), style: 'slash' };
   m = /(?<!\d)(\d{2})[\s\-.]*([A-Za-z0]{3})[\s\-.]*(\d{4}|\d{2})(?!\d)/.exec(text);
   if (!m) return null;
@@ -283,7 +284,8 @@ export function validateTicket(fields, { stops: all = [], next: at = 0, skipped 
     if (fields.trip === 'single') problem('date', `Dated ${showDate(fields.date)}, not today`);
     else if (fields.trip === 'return') {
       if (addDays(fields.date, 30) < today) problem('date', `Return expired (dated ${showDate(fields.date)})`);
-      else checks.push(`Dated ${showDate(fields.date)}: only good as the return leg`);
+      // With a date printed that it is valid until, that date decides.
+      else if (!fields.until) checks.push(`Dated ${showDate(fields.date)}: only good as the return leg`);
     }
   }
   if (fields.until) {

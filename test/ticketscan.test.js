@@ -134,3 +134,35 @@ test('the computer is told about first class', () => {
   assert.equal(click(true).action, 'accept');
   assert.equal(click(false).box.x0, 3);
 });
+
+test('the day in the game: yesterday’s or a misread date from its panel does not count', async () => {
+  const { gameToday } = await import('../shared/time.js');
+  const at = (iso) => Date.parse(iso);
+  assert.equal(gameToday({}, at('2026-12-27T14:00:00Z')), '2026-12-27');
+  assert.equal(gameToday({ today: '2026-12-26', readAt: at('2026-12-26T21:00:00Z') }, at('2026-12-27T14:00:00Z')), '2026-12-27', 'left open overnight');
+  assert.equal(gameToday({ today: '2026-12-21', readAt: at('2026-12-27T13:59:00Z') }, at('2026-12-27T14:00:00Z')), '2026-12-27', 'misread');
+  assert.equal(gameToday({ today: '2026-12-26', readAt: at('2026-12-26T23:55:00Z') }, at('2026-12-27T00:03:00Z')), '2026-12-27', 'read just before midnight');
+  assert.equal(gameToday({ today: '2026-12-26', readAt: at('2026-12-27T00:02:00Z') }, at('2026-12-27T00:03:00Z')), '2026-12-26', 'the game changes a little later');
+});
+
+test('a date that speaks against a ticket is read again before it counts', async () => {
+  const { readFrame } = await import('../shared/scan.js');
+  const w = (text, x0, y0, x1 = x0 + text.length * 9) => ({ text, conf: 95, x0, y0, x1, y1: y0 + 14 });
+  const read = async (first, ...again) => {
+    const words = [w('Ticket', 10, 0), w('Details', 70, 0), w('Travel', 0, 60), w('Date', 60, 60), w(first, 150, 60), w('Ticket', 0, 90), w('Type', 60, 90), w('Anytime', 150, 90), w('Single', 220, 90), w('From', 0, 20), w('Leaton', 150, 20), w('To', 0, 40), w('Rowton', 150, 40), w('Class', 0, 120), w('Standard', 150, 120), w('Fourthcard', 0, 150), w('-', 150, 150, 156)];
+    const frame = { width: 600, height: 400, accept: null, cards: () => [], colourOf: () => null, ocr: async (rect) => (rect.x1 - rect.x0 < 200 ? [w(again.shift(), 150, 60)] : words) };
+    return (await readFrame(frame, [{ name: 'Leaton' }, { name: 'Rowton' }], { today: '2026-12-27' })).fields.date;
+  };
+  assert.equal(await read('27/12/2026'), '2026-12-27', 'nothing to confirm');
+  assert.equal(await read('21/12/2026', '27/12/2026', '27/12/2026', '21/12/2026'), undefined, 'two against two: left open');
+  assert.equal(await read('21/12/2026', '27/12/2026', '27/12/2026', 'x'), '2026-12-27');
+  assert.equal(await read('21/12/2026', '21/12/2026', '21/12/2026', '27/12/2026'), '2026-12-21', 'really an old ticket');
+});
+
+test('an older return is good for as long as is printed on it', () => {
+  const ticket = { kind: 'eticket', type: 'Anytime Return', tariff: 'anytime', trip: 'return', from: 'Leaton', to: 'Rowton', date: '2026-12-05', discount: null };
+  const about = { stops: [{ name: 'Leaton' }, { name: 'Rowton' }], next: 1, today: '2026-12-27' };
+  assert.equal(validateTicket({ ...ticket, until: '2027-01-04' }, about).status, 'valid');
+  assert.equal(validateTicket({ ...ticket, until: '2026-12-26' }, about).status, 'invalid');
+  assert.equal(validateTicket({ ...ticket, kind: 'smartcard' }, about).status, 'check');
+});
