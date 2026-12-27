@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseClick, cleanCard, withPhone } from '../shared/auto.js';
-import { parseTicket, validateTicket } from '../shared/ticket.js';
+import { parseTicket, TicketTracker, validateTicket } from '../shared/ticket.js';
 import { TicketScan } from '../shared/ticketscan.js';
 
 const stops = ['A Town', 'B Town', 'C Town', 'D Town'].map((name) => ({ name }));
@@ -165,4 +165,28 @@ test('an older return is good for as long as is printed on it', () => {
   assert.equal(validateTicket({ ...ticket, until: '2027-01-04' }, about).status, 'valid');
   assert.equal(validateTicket({ ...ticket, until: '2026-12-26' }, about).status, 'invalid');
   assert.equal(validateTicket({ ...ticket, kind: 'smartcard' }, about).status, 'check');
+});
+
+test('"Valid until 29-DEC-2026" is the last day, not the day of travel', () => {
+  const w = (text, x0, y0, h = 14) => text.split(' ').map((t, i, all) => ({ text: t, conf: 95, x0: x0 + all.slice(0, i).join(' ').length * 9 + (i ? 9 : 0), y0, x1: x0 + all.slice(0, i + 1).join(' ').length * 9, y1: y0 + h }));
+  const paper = (type, label, date) => parseTicket([...w(type, 0, 0, 18), ...w('Valid for one journey', 0, 40), ...w('From', 0, 65), ...w('Leaton', 70, 65), ...w('To', 0, 90), ...w('Rowton', 70, 90), ...w(label, 330, 36, 9), ...w(date, 320, 50), ...w('Standard Class', 40, 130), ...w('Refundable and exchangeable for a fee', 0, 180)], [{ name: 'Leaton' }, { name: 'Rowton' }]).fields;
+  const judge = (fields) => validateTicket(fields, { stops: [{ name: 'Leaton' }, { name: 'Rowton' }], next: 1, today: '2026-12-27' });
+  for (const [label, date] of [['Valid until', '29-DEC-2026'], ['VALID UNTIL', '25-JAN-2027'], ['Valid until', '27-DEC-2026']]) assert.deepEqual(judge(paper('Anytime Return', label, date)), { status: 'valid', reasons: [] }, `${label} ${date}`);
+  assert.equal(judge(paper('Anytime Single', 'Valid until', '29-DEC-2026')).status, 'valid');
+  assert.match(judge(paper('Anytime Return', 'Valid until', '26-DEC-2026')).reasons[0], /Expired/);
+  assert.match(judge(paper('Anytime Return', 'Valid until', '29-JAN-2027')).reasons[0], /limit/);
+  assert.match(judge(paper('Anytime Single', 'Date of Travel', '29-DEC-2026')).reasons[0], /Not valid until/);
+  for (const type of ['Anytime Single', 'Anytime Return']) assert.equal(judge(paper(type, 'x', '29-DEC-2026')).status, 'check', 'the label was not legible');
+  assert.equal(judge({ ...paper('Anytime Return', 'x', '29-DEC-2026'), discount: 'Network' }).needsCard, undefined);
+  // One picture with the label and one without are still the same ticket.
+  const tracker = new TicketTracker();
+  tracker.add(paper('Anytime Return', 'Valid until', '29-DEC-2026'));
+  assert.equal(judge(tracker.add(paper('Anytime Return', 'x', '29-DEC-2026'))).status, 'valid');
+});
+
+test('capitals on an e-ticket and a long year on a fourthcard do not turn into a travel date', () => {
+  const w = (text, x0, y0, h = 10) => ({ text, conf: 95, x0, y0, x1: x0 + text.length * 8, y1: y0 + h });
+  const { fields } = parseTicket([w('27', 60, 0), w('DEC', 80, 0), w('2026', 108, 0), w('CUF', 250, 0), w('-', 278, 0), w('AVH', 290, 0), w('VALID', 250, 100), w('UNTIL', 294, 100), w('25', 250, 114), w('JAN', 270, 114), w('2027', 298, 114),
+    w('YOUTH', 500, 0), w('SAVER', 544, 0), w('FOURTHCARD', 588, 0), w('VALID', 500, 100), w('UNTIL', 544, 100), w('19', 500, 114), w('APR', 520, 114), w('2027', 548, 114)]);
+  assert.deepEqual([fields.date, fields.until, fields.card, fields.cardUntil], ['2026-12-27', '2027-01-25', 'Youth Saver', '2027-04-19']);
 });

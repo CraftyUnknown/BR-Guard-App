@@ -37,6 +37,18 @@ export function findDate(text) {
   };
 }
 
+/** What a date stands for, by the words above or left of it: 'until', 'travel' or null if they were not read. beside: only those in its line. */
+function dateLabel(segs, date, beside = false) {
+  const means = (text) => {
+    const t = letters(text);
+    if (['validuntil', 'validto', 'validupto', 'expires', 'returnby'].some((l) => similarity(t, l) >= 0.75)) return 'until';
+    return ['dateoftravel', 'traveldate', 'validon'].some((l) => similarity(t, l) >= 0.75) ? 'travel' : null;
+  };
+  const near = segs.filter((s) => s !== date && ((Math.abs(s.cy - date.cy) < date.h * 0.7 && s.x1 <= date.x0 + date.h && date.x0 - s.x1 < date.h * 12)
+    || (!beside && s.cy < date.cy - date.h * 0.4 && date.y0 - s.y1 < date.h * 1.8 && s.x0 < date.x1 && s.x1 > date.x0)));
+  return means(date.text.replace(/\d.*$/, '')) ?? near.map((s) => means(s.text)).find(Boolean) ?? null;
+}
+
 /** "Advance Single 1st" gives { ..., first: true }. */
 function findType(text) {
   const first = FIRST.test(text);
@@ -152,17 +164,31 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
   // Dates
   const upTo = segs.find((s) => /valid up to/i.test(s.text) || similarity(s.text, 'Returns valid up to') > 0.75);
   const panelSeen = upTo || segs.some((s) => isLabel(s, 'Ticket Type Validity'));
+  const printed = []; // travel dates by the look of them, whose label was not read
+  const title = segs.find((s) => letters(s.text).length >= 14 && similarity(letters(s.text).slice(-10), 'fourthcard') >= 0.8);
   for (const s of segs) {
     const d = findDate(s.text);
     if (!d?.iso) continue;
+    const label = dateLabel(segs, s, d.style === 'slash');
+    const onCard = title && s.cy > title.cy && s.y0 - title.y1 < (title.x1 - title.x0) * 1.2 && s.x0 > title.x0 - title.h * 6 && s.x1 < title.x1 + title.h * 6;
     if (d.style === 'slash') {
-      if (travelRow && Math.abs(travelRow.cy - s.cy) < s.h * 0.7 && s.x1 > travelRow.x0 && s.x0 - travelRow.x1 < s.h * 12) set('date', d.iso, s);
+      if (label === 'until' && !upTo) set('until', d.iso, s);
+      else if (travelRow && Math.abs(travelRow.cy - s.cy) < s.h * 0.7 && s.x1 > travelRow.x0 && s.x0 - travelRow.x1 < s.h * 12) set('date', d.iso, s);
       else if (upTo && s.cy >= upTo.cy - upTo.h * 0.3 && s.y0 - upTo.y1 < s.h * 2) panel.returnsUntil ??= d.iso;
       else if (panelSeen) panel.today ??= d.iso;
-    } else if (d.style === 'card') {
+    } else if (d.style === 'card' || onCard) {
       if (!fields.cardUntil) set('cardUntil', d.iso, s);
-    } else if (d.style === 'until') set('until', d.iso, s);
-    else set('date', d.iso, s);
+    } else if (label === 'until' || (!label && d.style === 'until')) set('until', d.iso, s);
+    else if (label) {
+      set('date', d.iso, s);
+      fields.dated = true;
+    } else printed.push([d.iso, s]);
+  }
+  // Of two, the earlier is the day of travel.
+  printed.sort(([a], [b]) => (a < b ? -1 : 1));
+  for (const [iso, s] of printed) {
+    if (!fields.date) set('date', iso, s);
+    else if (iso > fields.date) set('until', iso, s);
   }
 
   // The date line is easily missed, but returns always run for 30 days from today.
@@ -230,9 +256,11 @@ function titleCase(text) {
  * status: 'valid' | 'invalid' | 'check' (a person must look) | 'reading' (not enough read yet)
  * needsCard names the fourthcard that is still to be shown, when all else about the ticket was read.
  * needsClass: all else is fine, and only the guard can tell whether the passenger sits in first class.
+ * fields.dated: the words "Date of Travel" were read beside the date. Paper returns say "Valid until" there instead.
  * fields.noCard: the guard says that the passenger has none. fields.inFirst: true or false, likewise.
  */
-export function validateTicket(fields, { stops: all = [], next: at = 0, skipped = false, today, returnsUntil, tariffs = {} }) {
+export function validateTicket(read, { stops: all = [], next: at = 0, skipped = false, today, returnsUntil, tariffs = {} }) {
+  const fields = { ...read };
   const { stops, next } = callsOnly(all, at);
   const problems = [];
   const wrong = [];
@@ -278,7 +306,13 @@ export function validateTicket(fields, { stops: all = [], next: at = 0, skipped 
   else if (to >= 0 && to < next) problem('to', `${fields.to} has already been passed`);
   if (from >= 0 && to >= 0 && from >= to) problem('to', 'Wrong direction for this train');
 
-  if (!fields.date) missing.push('travel date');
+  // A later date on paper whose label was not legible could be either.
+  if (fields.kind === 'paper' && !fields.dated && fields.date === fields.until) delete fields.date;
+  const unclear = fields.kind === 'paper' && !fields.dated && !fields.until && fields.date > today;
+  if (unclear) checks.push(`Is ${showDate(fields.date)} the day of travel, or until when it is valid?`);
+  else if (!fields.date) {
+    if (!fields.until || fields.kind === 'eticket') missing.push('travel date');
+  }
   else if (fields.date > today) problem('date', `Not valid until ${showDate(fields.date)}`);
   else if (fields.date < today) {
     if (fields.trip === 'single') problem('date', `Dated ${showDate(fields.date)}, not today`);
@@ -307,6 +341,7 @@ export function validateTicket(fields, { stops: all = [], next: at = 0, skipped 
     if (fields.smartcardSeen && !fields.kind) return { status: 'check', reasons: ['Tap the smartcard in the game to scan it'] };
     return { status: 'reading', reasons: [`Still reading: ${missing.join(', ')}`] };
   }
+  if (unclear) return { status: 'check', reasons: checks }; // another picture may tell, so not on to the fourthcard yet
   if (fields.discount && !card) return { status: 'check', reasons: checks, needsCard: fields.discount };
   if (fields.class === 'First' && fields.inFirst === undefined) return { status: 'check', reasons: ['First class ticket. Is the passenger sitting in first class?', ...checks], needsClass: true };
   if (checks.length) return { status: 'check', reasons: checks };

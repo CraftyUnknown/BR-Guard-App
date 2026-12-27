@@ -16,7 +16,7 @@ for (const [name, change, more, reason] of [
   ['boarding ahead of the train', { from: 'D Town', to: 'D Town' }, {}, /still ahead/],
   ['wrong direction', { from: 'C Town', to: 'C Town' }, {}, /Wrong direction/],
   ['old single', { date: '2026-12-25' }, {}, /not today/],
-  ['future ticket', { date: '2026-12-27' }, {}, /Not valid until/],
+  ['future ticket', { date: '2026-12-27', dated: true }, {}, /Not valid until/],
   ['tariff not allowed now', {}, { tariffs: { offpeak: false } }, /not valid at this time/],
   ['return limit exceeded', { trip: 'return', until: '2027-01-26' }, { returnsUntil: '2027-01-25' }, /limit/],
   ['expired return', { trip: 'return', until: '2026-12-20' }, {}, /Expired/],

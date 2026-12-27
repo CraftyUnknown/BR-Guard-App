@@ -1,5 +1,6 @@
 import { mergePasses } from './ocr-image.js';
 import { findDate, parseTicket } from './ticket.js';
+import { similarity } from './text.js';
 import { addDays } from './time.js';
 
 const BOTH = ['grey', 'min'];
@@ -80,6 +81,23 @@ function panelArea({ x0, y0, x1, y1 }, frame) {
  * again from close by in other ways; what most of them say counts, and with no majority it is left open.
  */
 async function confirmDates({ fields, boxes }, frame, today) {
+  const day = boxes.find((b) => b.key === 'date');
+  if (day && fields.kind === 'paper' && !fields.dated && fields.date !== today) {
+    // The small words above it say whether this is the day of travel or the last day.
+    // Tilted, its box is too high; the length of the date tells the size of its letters better.
+    const h = Math.min(day.y1 - day.y0, (day.x1 - day.x0) * 0.13);
+    const middle = (day.y0 + day.y1) / 2;
+    const rect = clamp({ x0: day.x0 - h, y0: middle - h * 2.8, x1: day.x1 + h, y1: middle - h * 0.5 }, frame);
+    const looks = await Promise.all([[25, 'grey'], [40, 'grey'], [40, 'min'], [80, 'min']].map(([k, pass]) => frame.ocr(rect, Math.round(((rect.x1 - rect.x0) * k) / h), pass)));
+    // Nothing else stands there, so a part of the words is enough.
+    const seen = (...wanted) => looks.filter((words) => words.some((w) => wanted.some((t) => similarity(w.text.toLowerCase(), t) >= 0.6))).length;
+    if (seen('date', 'travel')) fields.dated = true;
+    else if (!fields.until && seen('valid', 'until', 'expires')) {
+      fields.until = fields.date;
+      delete fields.date;
+      day.key = 'until';
+    }
+  }
   const against = {
     date: (d) => d !== today,
     until: (d) => d < today || d > addDays(today, 30),

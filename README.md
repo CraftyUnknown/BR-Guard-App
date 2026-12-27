@@ -155,6 +155,8 @@ With the guard's PC linked, pressing **Z** or **Y** sends the driver "Depart" fo
 
 With *Reject invalid tickets* switched on, the computer clicks the wrong item and then **Reject Ticket** at the bottom.
 
+On paper tickets the small words above the date decide: *Date of Travel* is the day it is for, *Valid until* the last day. If they cannot be read, the app asks instead of declining.
+
 A smartcard's *Ticket Details* can be scanned from close up; they need not be in view as a whole with the card, only their row names.
 
 If the ticket and the fourthcard are in view together, both are checked in one go.
