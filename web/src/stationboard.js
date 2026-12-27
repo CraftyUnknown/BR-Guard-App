@@ -52,17 +52,15 @@ export function openStationBoard({ station = null, onLeave }) {
     if (!current) return rows.replaceChildren(h('p.led-note', {}, 'Choose a station to see its trains.'));
     if (!answer) return rows.replaceChildren(h('p.led-note', {}, trouble ?? 'Loading trains'));
     const shift = zoneShift();
-    const [first] = answer.trains;
     rows.replaceChildren(...[
       trouble ? h('p.led-note', {}, `${trouble} Last known trains:`) : null,
       answer.trains.length ? h('table', {},
         h('thead', {}, h('tr', {}, ...['Time', 'Destination', 'Plat', 'Expected'].map((x) => h('th', { scope: 'col' }, x)))),
         h('tbody', {}, ...answer.trains.map((t) => h('tr', {},
           h('td', {}, formatTime(t.time - t.clockOffset + shift)),
-          h('td', {}, t.to ?? 'Terminates here', h('small', {}, t.to ? t.service : `${t.service} from ${t.from}`)),
+          h('td', {}, t.to ?? 'Terminates here', h('small', {}, !t.to ? `${t.service} from ${t.from}` : t.calling.length ? `${t.service} - Calling at ${t.calling.map((c) => c.name).join(', ')}` : t.service)),
           h('td.plat', {}, ...platform(t.platform, t.platformWas).filter(Boolean)),
           h(`td${t.delay > 0 && !t.here ? '.late' : ''}`, {}, expected(t)))))) : h('p.led-note', {}, 'No trains in the next two hours. Trains appear here once their crew shows them on departure boards.'),
-      first?.calling.length ? h('p.calling', {}, h('b', {}, `${formatTime(first.time - first.clockOffset + shift)} calling at: `), first.calling.map((c) => `${c.name} (${formatTime(c.time - first.clockOffset + shift)})`).join(', ')) : null,
     ].filter(Boolean));
   }
 

@@ -6,6 +6,8 @@ import { signedIn } from './api.js';
 import { dangerView, driveView } from './drive.js';
 import { followUpdates, updateNotice } from './update.js';
 import { openPlanner } from './planner.js';
+import { afterEditing } from '../../shared/calls.js';
+import { askGuard } from './decide.js';
 import { openStationBoard } from './stationboard.js';
 import { followBack, stepsChanged } from './back.js';
 import { alertText, formatTime, zoneShift } from '../../shared/time.js';
@@ -123,6 +125,7 @@ const connection = new Connection({
   other(msg) {
     if (msg.t === 'drive') showDrive(msg.drive);
     if (msg.t === 'desktop-result') toast(`Computer: ${msg.text}`);
+    if (msg.t === 'ask') askGuard(role === 'guard' ? msg.ask : null, act);
     if (msg.t === 'ticket') recordTicket(msg.ticket, { source: 'computer' });
     if (msg.t === 'sold') dispatchEvent(new CustomEvent('ticket-sold', { detail: { ticket: msg.ticket, code: msg.code } }));
     if (msg.t === 'checked') dispatchEvent(new CustomEvent('ticket-checked', { detail: msg }));
@@ -224,6 +227,7 @@ function settingsDialog() {
     role, canNotify,
     changes: {
       notify: setNotify,
+      connections: () => { if (screen === 'room' && room) drawRoom(); },
       countdown: () => { if (settings().notify) registerPush(act); },
       speak: (on) => {
         if (on && !canSpeak) toast('This browser cannot read aloud.', 'bad');
@@ -285,14 +289,16 @@ function newTimetable() {
 
 function edit() {
   screen = 'edit';
+  const opened = room;
   const back = () => {
     screen = 'room';
     drawRoom();
   };
-  show(setupScreen({ heading: 'Edit timetable', submitLabel: 'Save timetable', initial: room, onCancel: back, onSubmit: (t) => act({ type: 'timetable', ...t }) && back() }), back);
+  show(setupScreen({ heading: 'Edit timetable', submitLabel: 'Save timetable', initial: room, onCancel: back, onSubmit: (t) => act({ type: 'timetable', ...afterEditing(opened, room, t) }) && back() }), back);
 }
 
 function leave() {
+  askGuard(null);
   showDrive(null);
   if (crew()) connection.act({ type: 'push', sub: null });
   connection.close();

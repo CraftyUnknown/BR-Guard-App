@@ -1,6 +1,6 @@
 import { h, openDialog, store } from './dom.js';
 
-const DEFAULTS = { notify: null, speak: false, countdown: true };
+const DEFAULTS = { notify: null, speak: false, countdown: true, connections: true };
 /** Choices for this device. notify is null until the person was asked. */
 export const settings = () => ({ ...DEFAULTS, ...store.get('settings') });
 export const setSetting = (key, value) => store.set('settings', { ...store.get('settings'), [key]: value });
@@ -24,6 +24,7 @@ export function openSettings({ role, canNotify, changes }) {
     crew ? option('notify', 'Notifications in the background', canNotify ? 'Alerts reach you while another app is open or the phone is locked' : 'Not available in this browser. On an iPhone, add this page to your Home Screen and open it from there', !canNotify) : null,
     option('speak', 'Read aloud', crew ? 'Speaks the next station, delays and messages' : 'Speaks the next station and delays'),
     role === 'guard' ? option('countdown', 'Departure countdown', 'Sound and vibration 30 seconds before departure') : null,
+    role === 'guard' ? option('connections', 'Connections', 'A small departure board below the next station, from 5 minutes before arrival') : null,
     h('button.quiet', { onclick: close }, 'Close'),
   ], 'sheet');
 }

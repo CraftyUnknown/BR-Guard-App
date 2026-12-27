@@ -1,9 +1,9 @@
 import '@fontsource-variable/overpass';
 import QRCode from 'qrcode';
-import { chooseClick, sameTicket, withPhone } from '../../shared/auto.js';
+import { chooseClick, DECLINE, noTicket, sameTicket, withPhone } from '../../shared/auto.js';
 import { doorNotice, DoorTracker, findDoors } from '../../shared/doors.js';
 import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
-import { findAcceptButton, findRejectButton, sameSpots } from '../../shared/ocr-image.js';
+import { findAcceptButton, findKickButton, findRejectButton, sameSpots } from '../../shared/ocr-image.js';
 import { readFrame } from '../../shared/scan.js';
 import { validateTicket } from '../../shared/ticket.js';
 import { DriveTracker, driveAreas, findLamps, parseDistance, parseNamedSignal, parseSignal, signalAspect, signalCorner, signalLetters, signalPlace, signalStep } from '../../shared/drive.js';
@@ -68,6 +68,7 @@ const connection = new Connection({
   other(msg) {
     if (msg.t === 'pair') drawPairing(msg.code);
     if (msg.t === 'desktop-result') note(msg.text);
+    if (msg.t === 'decide') decided(msg);
     if (msg.t === 'scan' && (msg.card || typeof msg.first === 'boolean')) told = { ...msg, at: Date.now() };
     // Only the guard can tell that there is no fourthcard or who sits in first class, so that always counts.
     if (msg.t === 'scan' && (config.when === 'phone' || msg.card === 'none' || typeof msg.first === 'boolean')) check(msg);
@@ -172,14 +173,16 @@ function draw() {
 
   const guardParts = () => [
     h(`section.result.${verdict.status}`, { role: 'status' }, h('strong', {}, { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Waiting' }[verdict.status]), h('p', {}, verdict.reasons.join('. ')),
+      room.firstArea ? h('p', {}, 'Checking in first class, as set on the phone. Other tickets are declined.') : null,
       verdict.needsCard ? h('button', { onclick: () => check({ status: 'invalid', card: 'none' }, true) }, 'No Fourthcard') : null,
-      verdict.needsClass ? h('div.actions', {}, h('button', { onclick: () => check({ status: 'valid', first: true }, true) }, 'In first class'), h('button', { onclick: () => check({ status: 'invalid', first: false }, true) }, 'Not in first class')) : null),
+      verdict.needsClass ? h('div.actions', {}, h('button', { onclick: () => check({ status: 'valid', first: true }, true) }, 'In first class'), h('button', { onclick: () => check({ status: 'invalid', first: false }, true) }, 'Not in first class')) : null,
+      asked?.open ? h('div.actions', {}, asked.ask.accept ? h('button', { onclick: () => decided({ id: asked.id, accept: true }) }, 'Accept ticket') : null, ...asked.ask.reasons.map((key) => h('button', { onclick: () => decided({ id: asked.id, reason: key }) }, `Decline: ${DECLINE[key]}`))) : null),
     h('section', {}, h('h2', {}, 'Signal to driver'),
       option('signal', 'Send “Depart” when I press Z or Y', 'Only while Roblox is in front, and not while you type in its chat. No other keys are recorded.')),
     overlayPart(),
     h('section', {}, h('h2', {}, 'Click for me'),
       option('accept', 'Accept valid tickets', 'Presses “Accept Ticket”'),
-      option('reject', 'Reject invalid tickets', 'Clicks the item that is wrong, then “Reject Ticket”'),
+      option('reject', 'Reject invalid tickets', 'Clicks the item that is wrong, then “Reject Ticket”. Passengers without any ticket are sent off the train'),
       option('smartcard', 'Scan smartcards', 'Clicks the card so its details open'),
       h('p.warning', {}, 'Automatic clicking may break Roblox’s or the game’s rules and could cost you your account. Press F8 to stop at any time. Doubtful tickets are always left to you.')),
     h('section', {}, h('h2', {}, 'When to check'),
@@ -263,14 +266,14 @@ async function capture() {
 }
 
 /** A picture with an open ticket on it, or null. */
-async function snap() {
-  const shot = await capture();
+async function snap(shot = null) {
+  shot ??= await capture();
   const accept = findAcceptButton(shot.pixels, shot.width, shot.height);
   return accept && Object.assign(shot, { accept });
 }
 
-async function look(phone) {
-  const shot = await snap();
+async function look(phone, picture) {
+  const shot = await snap(picture);
   if (!shot) return null;
   const withPanel = Date.now() - panel.seenAt > 15_000;
   const read = { ...(await readFrame(frameFrom(shot.canvas), room.stops, { withPanel, today: gameToday(panel) })), accept: shot.accept };
@@ -278,7 +281,7 @@ async function look(phone) {
   if (read.panel.today) Object.assign(panel, { today: read.panel.today, readAt: Date.now() });
   noteTariffs(panel.tariffs, read.panel.tariffs);
   if (sameTicket(phone, read.fields)) read.fields = withPhone(read.fields, phone ?? {});
-  const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, today: gameToday(panel), tariffs: tariffsNow(panel.tariffs, room.clockOffset) });
+  const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, today: gameToday(panel), tariffs: tariffsNow(panel.tariffs, room.clockOffset), firstArea: room.firstArea === true });
   return { shot, read, result, id: JSON.stringify([read.fields, result.status]) };
 }
 
@@ -332,6 +335,99 @@ async function pressReject() {
   return false;
 }
 
+/** Clicks what was decided and sees it through. now: the latest picture, with that very ticket on it. */
+async function answer(first, { action, box, text }, now) {
+  const res = action === 'smartcard'
+    ? await window.desktop.click(config.screen, ...middle(box, now))
+    : await clickUntil(first, box, action, action === 'accept' ? (shot) => !findAcceptButton(shot.pixels, shot.width, shot.height) : rejectButton);
+  done.at = Date.now();
+  const sentOff = action === 'smartcard' || (res.ok && res.taken && (action === 'accept' || await pressReject()));
+  if (sentOff && res.ok && action !== 'smartcard') {
+    // Answered, so the next passenger may have the very same ticket.
+    if (!(await snap())) [done, counted, told] = [{ id: null, at: 0, tries: 0 }, null, null];
+  }
+  record(!res.ok ? `Not clicked: ${res.why}` : sentOff ? text : action === 'accept' ? 'The game did not take the click. Press “Accept Ticket” yourself' : `${text}. Press “Reject Ticket” yourself`);
+  return res;
+}
+
+/** The game says that the passenger has no ticket: sends them off the train. True if this was such a screen. */
+async function kickOff(shot) {
+  const button = config.reject && findKickButton(shot.pixels, shot.width, shot.height);
+  if (!button) return false;
+  const [w, h] = [button.x1 - button.x0, button.y1 - button.y0];
+  // The button alone is not enough: what is written above it has to be read as well.
+  const area = { x0: Math.max(0, button.x0 - w * 0.6), y0: button.y0 - h * 0.9, x1: Math.min(shot.width, button.x1 + w * 0.1), y1: Math.min(shot.height, button.y1 + h * 0.1) };
+  if (!noTicket(await frameFrom(shot.canvas).ocr(area, 1000, 'white'))) return false;
+  for (let again = 0; again < 3; again++) {
+    if (!config.reject || !room) return true;
+    const res = await window.desktop.click(config.screen, ...middle(button, shot), again);
+    if (!res.ok) {
+      record(`Not clicked: ${res.why}`);
+      await wait(3000);
+      return true;
+    }
+    for (const end = Date.now() + 1100; Date.now() < end;) {
+      await wait(60);
+      const now = await capture();
+      if (findKickButton(now.pixels, now.width, now.height)) continue;
+      record('No ticket: passenger sent off the train');
+      return true;
+    }
+  }
+  record('No ticket. Press “Kick Passenger off Train” yourself');
+  await wait(5000);
+  return true;
+}
+
+let asked = null; // the ticket left to the guard: { id, key, first, open }
+let questions = Date.now() % 1e9;
+let unsure = null;
+
+/** Lets the guard decide about a ticket, on the phone or here. False if there is nothing this computer may click for it. */
+function askGuard(first, key, why) {
+  // An older server does not pass questions on.
+  if (typeof room.firstArea !== 'boolean' || !(config.accept || config.reject)) return false;
+  const reasons = config.reject ? Object.keys(DECLINE).filter((k) => first.read.boxes.some((b) => b.key === k)) : [];
+  if (!config.accept && !reasons.length) return false;
+  const { type, from, to } = first.read.fields;
+  const likely = first.result.wrong?.find((k) => reasons.includes(k)) ?? null;
+  const ask = { id: ++questions, why, type, from, to, accept: config.accept, reasons, likely };
+  asked = { id: ask.id, key, first, ask, open: true };
+  connection.act({ type: 'ask', ask });
+  note(`Left for you: ${why}`);
+  return true;
+}
+
+function closeQuestion() {
+  if (asked?.open) connection.act({ type: 'ask', ask: null });
+  asked = null;
+  unsure = null;
+}
+
+/** The guard's decision about the ticket it was asked about. */
+async function decided({ id, accept, reason }) {
+  if (!asked?.open || asked.id !== id) return;
+  const { first } = asked;
+  const box = accept ? first.read.accept : first.read.boxes.find((b) => b.key === reason);
+  if (!box) return;
+  asked.open = false;
+  connection.act({ type: 'ask', ask: null });
+  for (const end = Date.now() + 8000; busy && Date.now() < end;) await wait(50);
+  if (busy || !room) return;
+  busy = true;
+  try {
+    const now = await snap();
+    if (!now || !sameSpots(first.shot, now, first.read.boxes, seeThrough(first.read))) return record('Not clicked: that ticket is no longer open');
+    await answer(first, { action: accept ? 'accept' : 'reject', box, text: accept ? 'Accepted ticket, as you decided' : `Rejected for ${DECLINE[reason].toLowerCase()}, as you decided` }, now);
+  } catch (err) {
+    console.error(err);
+    record('Not clicked: something went wrong. Decide in the game');
+  } finally {
+    busy = false;
+    if (room) draw();
+  }
+}
+
 let busy = false;
 let done = { id: null, at: 0, tries: 0 };
 let counted = null;
@@ -351,12 +447,15 @@ async function check(phone = null, manual = false, tries = 20) {
   busy = true;
   const wanted = { ...config };
   try {
-    const first = await look({ ...told, ...phone });
+    const picture = await capture();
+    const first = await look({ ...told, ...phone }, picture);
     if (!first) {
+      if (await kickOff(picture)) return;
       // The next passenger may well have the same ticket.
       if (++gone >= 2) {
         done = { id: null, at: 0, tries: 0 };
         counted = null;
+        closeQuestion();
         if (told && (told.key || Date.now() - told.at > 3000)) told = null;
       }
       if (manual || phoneStatus) {
@@ -383,10 +482,25 @@ async function check(phone = null, manual = false, tries = 20) {
       const { type, from, to } = first.read.fields;
       connection.act({ type: 'ticket', ticket: { ...first.result, type, from, to } });
     }
+    if (asked && asked.key !== key && first.result.status !== 'reading') closeQuestion(); // another ticket
     if (phoneStatus && ['valid', 'invalid'].includes(first.result.status) && first.result.status !== phoneStatus) {
-      record(`Phone says ${phoneStatus}, screen reads ${first.result.status}. Left for you`);
+      const why = `The phone says ${phoneStatus}, the screen reads ${first.result.status}${first.result.reasons.length ? `: ${first.result.reasons[0]}` : ''}`;
+      if (asked?.key !== key && !askGuard(first, key, why)) {
+        asked = { key };
+        record(`${why}. Left for you`);
+      }
       return draw();
     }
+    if (phoneStatus && phoneStatus === first.result.status) closeQuestion(); // they agree after all
+    // Once it is left to the guard, the computer does not answer it by itself any more.
+    if (asked?.key === key) return;
+    // Doubtful, and no fourthcard or question about first class would settle it: two looks in a row have to say so.
+    if (first.result.status === 'check' && first.read.fields.kind && !first.result.needsCard && !first.result.needsClass) {
+      if (unsure !== first.id) unsure = first.id;
+      else askGuard(first, key, first.result.reasons.join('. '));
+      return draw();
+    }
+    unsure = null;
     const click = chooseClick(first.read, first.result, config);
     if (!click) return;
     const same = done.id === first.id && Date.now() - done.at < 15_000;
@@ -397,18 +511,7 @@ async function check(phone = null, manual = false, tries = 20) {
     const now = await snap();
     if (!now || !sameSpots(first.shot, now, first.read.boxes, seeThrough(first.read))) return;
     done = { id: first.id, at: Date.now(), tries: same ? done.tries + 1 : 1 };
-    const { action, box } = click;
-    const res = action === 'smartcard'
-      ? await window.desktop.click(config.screen, ...middle(box, now))
-      : await clickUntil(first, box, action, action === 'accept' ? (shot) => !findAcceptButton(shot.pixels, shot.width, shot.height) : rejectButton);
-    done.at = Date.now();
-    const sentOff = action === 'smartcard' || (res.ok && res.taken && (action === 'accept' || await pressReject()));
-    if (sentOff && res.ok && action !== 'smartcard') {
-      // Answered, so the next passenger may have the very same ticket.
-      const after = await snap();
-      if (!after) [done, counted, told] = [{ id: null, at: 0, tries: 0 }, null, null];
-    }
-    record(!res.ok ? `Not clicked: ${res.why}` : sentOff ? click.text : action === 'accept' ? 'The game did not take the click. Press “Accept Ticket” yourself' : `${click.text}. Press “Reject Ticket” yourself`);
+    const res = await answer(first, click, now);
     draw();
     // A scanned smartcard opens its details: carry straight on and judge them.
     if (res.ok && click.action === 'smartcard') setTimeout(() => check(), 900);

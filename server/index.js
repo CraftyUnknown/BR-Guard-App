@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Downloads } from './downloads.js';
-import { cleanCard, cleanTicket } from '../shared/auto.js';
+import { DECLINE, cleanAsk, cleanCard, cleanTicket } from '../shared/auto.js';
 import { PROTOCOL } from '../shared/protocol.js';
 import { Accounts } from './accounts.js';
 import { createApi } from './api.js';
@@ -293,6 +293,11 @@ export function createServer({ dataFile = null, store = memoryStore(), available
       broadcast(room);
     } else if (role === 'desktop' && action?.type === 'result') {
       if (room.online.guard) send(room.online.guard, { t: 'desktop-result', text: String(action.text ?? '').slice(0, 160) });
+    } else if (role === 'desktop' && action?.type === 'ask') {
+      // A ticket the computer leaves to the guard; without one, the last question no longer matters.
+      if (room.online.guard) send(room.online.guard, { t: 'ask', ask: cleanAsk(action.ask) });
+    } else if (role === 'guard' && action?.type === 'decide') {
+      if (computer && Number.isInteger(action.id)) send(computer, { t: 'decide', id: action.id, accept: action.accept === true, reason: Object.hasOwn(DECLINE, action.reason) ? action.reason : null });
     } else if (role === 'desktop' && action?.type === 'ticket') {
       // Tickets judged by the computer count towards the guard's shift, which is kept on their phone.
       const { status, reasons, wrong, type, from, to } = action.ticket ?? {};

@@ -355,8 +355,10 @@ function titleCase(text) {
  * fields.oneDay: "Valid on" stands above the date, so there is no other date to wait for.
  * fields.noCard: the guard says that the passenger has none. fields.inFirst: true or false, likewise.
  */
-export function validateTicket(read, { stops: all = [], next: at = 0, skipped = false, today, returnsUntil, tariffs = {} }) {
+export function validateTicket(read, { stops: all = [], next: at = 0, skipped = false, today, returnsUntil, tariffs = {}, firstArea = false }) {
   const fields = { ...read };
+  // Checked in first class itself, so there is nothing to ask.
+  if (firstArea && fields.class === 'First') fields.inFirst ??= true;
   // Advance tickets are for the one day on them, whatever it is called there.
   const advance = fields.tariff === 'advance';
   if (advance && fields.until) {
@@ -381,6 +383,12 @@ export function validateTicket(read, { stops: all = [], next: at = 0, skipped = 
   // First, because this is the line of the ticket to reject it by.
   if (fields.noCard && fields.discount) problem('discount', `No Fourthcard (ticket needs ${fields.discount})`);
   if (fields.class === 'First' && fields.inFirst === false) problem('class', 'First class ticket, but not sitting in first class');
+
+  // E-tickets name their class only if it is first ("1st").
+  if (firstArea && !fields.class && fields.kind === 'eticket') {
+    if (fields.type) problem('type', 'Not a first class ticket');
+  } else if (firstArea && !fields.class) missing.push('class');
+  else if (firstArea && fields.class !== 'First') problem('class', `${fields.class} class ticket, not valid in first class`);
 
   if (!fields.tariff) missing.push('ticket type');
   else if (tariffs[fields.tariff] === false) problem('type', `${TARIFFS[fields.tariff]} tickets are not valid at this time (${HOURS_TEXT[fields.tariff] ?? 'see the info panel'})`);

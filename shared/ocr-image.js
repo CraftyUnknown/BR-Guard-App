@@ -88,9 +88,9 @@ export function isStruckOut(rgba, width, { x0, y0, x1, y1 }) {
 export const findAcceptButton = (rgba, width, height) => findButton(rgba, width, height, (r, g, b) => g > 130 && g - r > 45 && g - b > 45);
 
 /** The red "Reject Ticket" button at the bottom, pale or not, with its white words; or null. */
-export function findRejectButton(rgba, width, height) {
+export function findRejectButton(rgba, width, height, shapes = undefined) {
   const top = Math.floor(height / 2);
-  const box = findButton(rgba.subarray(top * width * 4), width, height - top, (r, g, b) => r > 185 && r - g > 55 && r - b > 55 && Math.abs(g - b) < 35);
+  const box = findButton(rgba.subarray(top * width * 4), width, height - top, (r, g, b) => r > 185 && r - g > 55 && r - b > 55 && Math.abs(g - b) < 35, shapes);
   if (!box) return null;
   let white = 0;
   let n = 0;
@@ -103,8 +103,13 @@ export function findRejectButton(rgba, width, height) {
   return white > n * 0.04 && white < n * 0.45 ? { ...box, y0: box.y0 + top, y1: box.y1 + top } : null;
 }
 
-/** The largest wide area in a colour. */
-function findButton(rgba, width, height, isColour) {
+/** "Kick Passenger off Train", as red as "Reject Ticket" but wider; or null. What the game says above it has to be read as well. */
+export function findKickButton(rgba, width, height) {
+  return findRejectButton(rgba, width, height, [5.6, 8.5]);
+}
+
+/** The largest wide area in a colour. shapes: width to height, from and to. */
+function findButton(rgba, width, height, isColour, shapes = [2.8, 6.5]) {
   const step = Math.max(1, Math.round(width / 700));
   const w = Math.floor(width / step);
   const h = Math.floor(height / step);
@@ -140,7 +145,7 @@ function findButton(rgba, width, height, isColour) {
     }
     const [bw, bh] = [x1 - x0 + 1, y1 - y0 + 1];
     const shape = bw / bh;
-    if (bh < 8 || shape < 2.8 || shape > 6.5 || bw > w * 0.35 || n < bw * bh * 0.55) continue;
+    if (bh < 8 || shape < shapes[0] || shape > shapes[1] || bw > w * 0.35 || n < bw * bh * 0.55) continue;
     if (!best || n > best.n) best = { n, x0: x0 * step, y0: y0 * step, x1: (x1 + 1) * step, y1: (y1 + 1) * step };
   }
   if (!best) return null;

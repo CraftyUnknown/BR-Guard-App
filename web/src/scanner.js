@@ -51,20 +51,23 @@ export function openScanner(getRoom, act, record) {
   const classStep = h('div.card-step', { hidden: true }, ...classButtons());
   const verdict = h('section.verdict.reading', { 'aria-live': 'polite' }, h('div.verdict-text', {}, title, reasons), facts, cardStep, classStep);
   const tariffs = h('div.tariffs', { role: 'group', 'aria-label': 'Ticket types valid now' });
+  const firstButton = h('button.first-area', { title: 'Declines tickets that are not for first class', onclick: () => act({ type: 'firstArea', on: !getRoom().firstArea }) }, 'First class');
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => file.files[0] && readStill(file.files[0]) });
   const nextButton = h('button', { onclick: resume }, 'Next ticket');
 
   const dialog = openDialog(
     (close) => [
       h('div.view', {}, video, still, overlay),
-      h('header.scan-bar', {}, h('button', { onclick: close }, 'Close'), tariffs, h('button', { onclick: () => file.click() }, 'Use photo'), nextButton, file),
+      h('header.scan-bar', {}, h('button', { onclick: close }, 'Close'), tariffs, firstButton, h('button', { onclick: () => file.click() }, 'Use photo'), nextButton, file),
       verdict,
     ],
     'scanner',
   );
   addEventListener('ticket-checked', showSold);
+  addEventListener('room-state', followArea);
   dialog.addEventListener('close', () => {
     removeEventListener('ticket-checked', showSold);
+    removeEventListener('room-state', followArea);
     running = false;
     popup?.close();
     resized.disconnect();
@@ -93,6 +96,26 @@ export function openScanner(getRoom, act, record) {
     );
   }
 
+  /** In first class or not, from the room, so that the linked computer goes by the same. */
+  let inArea = null;
+  function followArea() {
+    const now = getRoom()?.firstArea === true;
+    if (now === inArea) return;
+    const before = inArea;
+    inArea = now;
+    firstButton.setAttribute('aria-pressed', String(now));
+    if (before === null) return;
+    if (sold) return sold.answer && showSold({ detail: sold.answer });
+    const asking = scan.wantsClass;
+    const { result, fields } = scan.again();
+    if (!Object.keys(fields).length) return;
+    if (asking && !scan.wantsClass) popup?.close();
+    if (drawn) drawBoxes(drawn.boxes, drawn.placed, result.wrong);
+    // A photo and an answered ticket are not looked at again; the camera goes on by itself.
+    if (scan.ticket || !still.hidden) report(result, fields);
+    show(result, fields);
+  }
+
   function learn(seen) {
     if (seen.today) Object.assign(panel, { today: seen.today, readAt: Date.now() });
     if (seen.tariffs) {
@@ -110,6 +133,7 @@ export function openScanner(getRoom, act, record) {
       skipped,
       today: gameToday(panel),
       tariffs: good(),
+      firstArea: getRoom().firstArea === true,
     });
   }
 
@@ -230,7 +254,7 @@ export function openScanner(getRoom, act, record) {
   function useCode({ code, box }, placed, canvas) {
     const again = sold?.code === code;
     if (!again) shots = { ticket: { canvas, boxes: [{ ...box, key: 'ticket' }] }, card: null };
-    sold = { code, box, placed, seen: Date.now(), result: again ? sold.result : null };
+    sold = { code, box, placed, seen: Date.now(), result: again ? sold.result : null, answer: again ? sold.answer : null };
     drawBoxes([box], placed, sold.result?.status === 'invalid' ? ['qr'] : []);
     if (again) return;
     scan.reset();
@@ -239,8 +263,13 @@ export function openScanner(getRoom, act, record) {
     if (!act({ type: 'checkTicket', code })) sold = null;
   }
 
-  function showSold({ detail: { code, result } }) {
+  function showSold({ detail }) {
+    const { code, result: answer } = detail;
     if (sold?.code !== code) return;
+    const again = !!sold.answer;
+    sold.answer = detail;
+    const wrongClass = getRoom().firstArea && answer.ticket && answer.ticket.class !== 'First' && answer.status !== 'reading';
+    const result = wrongClass ? { ...answer, status: 'invalid', reasons: [`${answer.ticket.class} class ticket, not valid in first class`, ...answer.reasons] } : answer;
     sold.result = result;
     const { ticket, status, usedHere, usedElsewhere, back } = result;
     const at = (time) => new Date(time).toTimeString().slice(0, 5);
@@ -253,7 +282,7 @@ export function openScanner(getRoom, act, record) {
     const fields = ticket ? { type: `${ticket.type}, ${ticket.class}`, from: ticket.from, to: ticket.to, date: ticket.date, until: ticket.type === 'Return' ? lastDay(ticket) : undefined, passengers: ticket.passengers, number: ticket.id } : {};
     show({ status, reasons }, fields);
     // Showing the same ticket again on this train is not another one.
-    if (!usedHere) record({ ...result, reasons, type: fields.type, from: fields.from, to: fields.to, details: detailsOf(fields) }, { fresh: true, shots: [shots.ticket] });
+    if (!usedHere) record({ ...result, reasons, type: fields.type, from: fields.from, to: fields.to, details: detailsOf(fields) }, { fresh: !again, same: again, shots: [shots.ticket] });
   }
 
   /** The part of the video that is visible on screen, at camera resolution. */
@@ -394,6 +423,7 @@ export function openScanner(getRoom, act, record) {
   }
 
   drawTariffs();
+  followArea();
   warmUp();
   (async () => {
     try {

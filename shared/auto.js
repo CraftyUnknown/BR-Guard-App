@@ -33,6 +33,23 @@ function withCard(fields, card) {
   return fields.card ? fields : { ...fields, card: card.name, cardUntil: card.until };
 }
 
+/** What a ticket can be declined for by clicking it, by the names used for its boxes. */
+export const DECLINE = { type: 'Ticket type', class: 'Class', from: 'From', to: 'To', date: 'Date', until: 'Valid until', discount: 'Fourthcard on the ticket', card: 'Fourthcard', cardUntil: 'Fourthcard’s date' };
+
+/** A question from the computer to the guard about a ticket it does not answer by itself; cleaned, or null. */
+export function cleanAsk(ask) {
+  if (!Number.isInteger(ask?.id)) return null;
+  const text = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
+  const reasons = Array.isArray(ask.reasons) ? Object.keys(DECLINE).filter((k) => ask.reasons.includes(k)) : [];
+  return { id: ask.id, why: text(ask.why, 300) ?? 'This ticket is not clear', type: text(ask.type, 60), from: text(ask.from, 60), to: text(ask.to, 60), accept: ask.accept === true, reasons, likely: reasons.includes(ask.likely) ? ask.likely : null };
+}
+
+/** True when the game says that a passenger has no ticket at all. words: those above and on the red button. */
+export function noTicket(words) {
+  const text = [...words].sort((a, b) => (Math.abs(a.y0 - b.y0) < (a.y1 - a.y0) * 0.6 ? a.x0 - b.x0 : a.y0 - b.y0)).map((w) => w.text.toLowerCase().replace(/[^a-z]/g, '')).filter(Boolean).join(' ');
+  return /does not have a? ?ticket/.test(text) && /kick passenger/.test(text);
+}
+
 const SAME = ['type', 'from', 'to', 'date', 'until'];
 /**
  * Whether the ticket a phone has checked is the one on this screen. An older phone app does not say which it was.

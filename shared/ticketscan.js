@@ -99,13 +99,22 @@ export class TicketScan {
 
   /** The answer again, after something it depends on has changed. */
   again() {
-    if (this.settled) this.settled = { ...this.settled, result: this.judge(this.settled.fields) };
+    if (this.settled) {
+      const result = this.judge(this.settled.fields);
+      // Checked in first class, and only then was that switched off: no question about it now.
+      if (!result.needsClass) this.settled = { ...this.settled, result };
+    }
     else if (this.asking) {
       const result = this.judge(this.asking.fields);
       if (result.needsClass) this.asking = { ...this.asking, result };
       else this.settled = { ...this.asking, result };
     }
-    if (this.ticket) return this.now();
+    if (this.ticket) {
+      const answer = this.now();
+      // Declined now, whatever fourthcard would have followed.
+      if (!this.settled && !this.asking && answer.result.status === 'invalid') this.settled = { ...answer, firm: true };
+      return this.settled ?? answer;
+    }
     return { fields: this.tracker.fields, result: this.judge(this.tracker.fields), firm: true };
   }
 

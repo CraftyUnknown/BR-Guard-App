@@ -49,7 +49,7 @@ export function cleanTimetable({ service, stops, next }) {
     const name = cleanText(s?.name, 40);
     if (!name) throw invalid('Every station needs a name.');
     if (!Number.isInteger(s.time) || s.time < 0 || s.time > 1439) throw invalid(`${name} needs a departure time.`);
-    return { name, time: s.time, delay: 0, platform: PLATFORM.test(s.platform ?? '') ? s.platform : null, arrival: arrivalBefore(s.arrival, s.time), pass: s.pass === true };
+    return { name, time: s.time, delay: 0, platform: PLATFORM.test(s.platform ?? '') ? s.platform : null, arrival: arrivalBefore(s.arrival, s.time), pass: s.pass === true, ...(s.byHand === true && { byHand: true }) };
   });
   // A train ends where it stops.
   cleaned.at(-1).pass = false;
@@ -180,7 +180,8 @@ export class Rooms {
       s.platform = p;
     }
     const stop = room.stops[index];
-    if (Number.isInteger(departure) && departure >= 0 && departure < 1440 && departure !== stop.time) {
+    // A time that someone has corrected by hand stays.
+    if (!stop.byHand && Number.isInteger(departure) && departure >= 0 && departure < 1440 && departure !== stop.time) {
       stop.time = departure;
       stop.arrival = arrivalBefore(stop.arrival, departure);
     }
@@ -324,6 +325,11 @@ export class Rooms {
       case 'listed':
         room.listed = action.on === true;
         return;
+      case 'firstArea':
+        // The guard is checking in first class, for the phone and the linked computer.
+        guardOnly();
+        room.firstArea = action.on === true;
+        return;
       case 'checked': {
         // Tickets are judged on the guard's phone; only the result counts for the trip report.
         guardOnly();
@@ -406,7 +412,7 @@ export class Rooms {
     room.version++;
     if (room.next >= room.stops.length) {
       // The last train has terminated, so this is a new one: only unread messages carry over.
-      Object.assign(room, { service: clean.service, stops: clean.stops, alerts: room.alerts.filter((a) => !a.seen && a.kind === 'message'), departed: 0 });
+      Object.assign(room, { service: clean.service, stops: clean.stops, alerts: room.alerts.filter((a) => !a.seen && a.kind === 'message'), departed: 0, firstArea: false });
       Object.assign(room.cab, { station: null, delay: null, standing: false });
       this.#moveTo(room, clean.next);
       room.trip = newTrip(this.now(), room.next);
@@ -531,7 +537,7 @@ export class Rooms {
       terminated: next >= stops.length,
       online: { guard: !!room.online.guard, driver: !!room.online.driver, dispatcher: room.dispatchers.size > 0 },
       ...Object.fromEntries(COMPUTERS.map((c) => [c, { linked: !!room.tokens[c], online: !!room.online[c], auto: !!room.computerAuto[c] }])),
-      followingCab: this.#cabFresh(room), listed: room.listed === true,
+      followingCab: this.#cabFresh(room), listed: room.listed === true, firstArea: room.firstArea === true,
       ...(ROLES.includes(role ?? 'guard') && { report: room.report ?? null }),
       ...this.#fromCab(room),
     };

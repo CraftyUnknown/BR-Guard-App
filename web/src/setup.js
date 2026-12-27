@@ -14,6 +14,7 @@ const remember = (names) => store.set('stations', [...new Set([...names, ...(sto
 export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit, listable = false }) {
   let stops = initial?.stops.map((s) => ({ ...s })) ?? [];
   let next = initial?.next ?? 0;
+  let nextPicked = false;
   const service = h('select', { id: 'service', required: true },
     h('option', { value: '' }, 'Choose a service type'),
     ...SERVICE_TYPES.map((s) => h('option', { value: s, selected: s === initial?.service }, s)),
@@ -67,12 +68,13 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit,
       ...stops.map((s, i) =>
         h('li', {},
           h('label.next-pick', { title: 'Next station' },
-            h('input', { type: 'radio', name: 'next', disabled: s.pass === true, checked: i === next, 'aria-label': `${s.name || 'This station'} is next`, onchange: () => (next = i) }),
+            h('input', { type: 'radio', name: 'next', disabled: s.pass === true, checked: i === next, 'aria-label': `${s.name || 'This station'} is next`, onchange: () => { next = i; nextPicked = true; } }),
           ),
           h('input.time', { value: s.time === null ? '' : formatTime(s.time), placeholder: '00:00', inputMode: 'numeric', maxLength: 5, 'aria-label': 'Departure time', className: s.time === null ? 'time missing' : 'time',
             oninput: (e) => {
               // Phone number pads have no colon, so 1656 is accepted too.
               s.time = parseTime(e.target.value.replace(/^(\d{1,2})(\d{2})$/, '$1:$2'));
+              s.byHand = true;
               e.target.classList.toggle('missing', s.time === null);
             },
             onblur: (e) => s.time !== null && (e.target.value = formatTime(s.time)),
@@ -115,13 +117,13 @@ export function setupScreen({ heading, submitLabel, initial, onCancel, onSubmit,
   return h('form.setup', {
       onsubmit: (e) => {
         e.preventDefault();
-        const clean = stops.map((s) => ({ name: s.name.trim(), time: s.time, platform: s.platform ?? null, arrival: s.arrival ?? null, pass: s.pass === true }));
+        const clean = stops.map((s) => ({ name: s.name.trim(), time: s.time, platform: s.platform ?? null, arrival: s.arrival ?? null, pass: s.pass === true, ...(s.byHand && { byHand: true }) }));
         const bad = clean.find((s) => !s.name || s.time === null);
         if (clean.filter((s) => !s.pass).length < 2) return toast('Add at least two stations first.', 'bad');
         if (bad) return toast(bad.name ? `${bad.name} needs a departure time.` : 'Every station needs a name.', 'bad');
         remember(clean.map((s) => s.name));
         if (listed) store.set('listed', listed.checked);
-        onSubmit({ service: service.value, stops: clean, next, ...(listed && { listed: listed.checked }) });
+        onSubmit({ service: service.value, stops: clean, next, ...(nextPicked && { nextPicked }), ...(listed && { listed: listed.checked }) });
       },
     },
     h('header', {}, h('button.quiet', { type: 'button', onclick: onCancel }, 'Back'), h('h1', {}, heading)),

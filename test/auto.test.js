@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chooseClick, cleanTicket, sameTicket } from '../shared/auto.js';
+import { chooseClick, cleanTicket, sameTicket, cleanAsk, noTicket } from '../shared/auto.js';
 import { locateCards } from '../shared/locate.js';
-import { findAcceptButton, findRejectButton, sameSpots } from '../shared/ocr-image.js';
+import { findAcceptButton, findKickButton, findRejectButton, sameSpots } from '../shared/ocr-image.js';
 import { validateTicket } from '../shared/ticket.js';
 
 const all = { accept: true, reject: true, smartcard: true };
@@ -124,4 +124,26 @@ test('an orange card with white letters is read like a dark one, a pale yellow o
   assert.deepEqual(look([255, 209, 63]), [false], 'Young Adult');
   assert.deepEqual(look([255, 255, 120]), [true], 'Youth Saver');
   assert.deepEqual(look([255, 236, 150]), [true], 'paper in warm light');
+});
+
+test('a passenger without a ticket: the wide red button, and what the game says above it', () => {
+  const [w, h] = [2000, 1220];
+  const px = new Uint8ClampedArray(w * h * 4).fill(40);
+  const fill = (rgb, x0, y0, x1, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) px.set([...rgb, 255], (y * w + x) * 4); };
+  fill([255, 144, 144], 945, 1166, 1268, 1213);
+  for (let x = 995; x < 1250; x += 20) fill([255, 255, 255], x, 1181, x + 8, 1199);
+  assert.equal(findRejectButton(px, w, h), null);
+  const { x0, y0, x1, y1 } = findKickButton(px, w, h);
+  assert.ok(x0 < 960 && x1 > 1250 && y0 > 1150 && y1 <= 1220);
+  const words = (...lines) => lines.flatMap((line, i) => line.split(' ').map((text, n) => ({ text, x0: n * 60, x1: n * 60 + 50, y0: i * 50 + (n % 2), y1: i * 50 + 16 })));
+  assert.equal(noTicket(words('Passenger does not have a ticket - kick passenger off train', '! Kick Passenger off Train')), true);
+  assert.equal(noTicket(words('Reject this ticket?', 'Kick Passenger off Train')), false);
+  assert.equal(noTicket([]), false);
+});
+
+test('a question to the guard is passed on without anything else in it', () => {
+  assert.equal(cleanAsk(null), null);
+  assert.equal(cleanAsk({ why: 'x' }), null);
+  assert.deepEqual(cleanAsk({ id: 3, why: 'Is it Norton?', type: 'Off-Peak Return', from: 'Leaton', to: 5, accept: 1, reasons: ['to', 'type', '__proto__', 'x'], likely: 'x', more: 1 }),
+    { id: 3, why: 'Is it Norton?', type: 'Off-Peak Return', from: 'Leaton', to: null, accept: false, reasons: ['type', 'to'], likely: null });
 });
