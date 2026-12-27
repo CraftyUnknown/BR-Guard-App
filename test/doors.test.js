@@ -22,6 +22,12 @@ test('the door button tells open from closed', () => {
   assert.equal(findDoors(...screen(pictures.small, 1125), box).open, false, 'found again in its own area');
 });
 
+test('in a dark cab the purple is darker and unlit buttons are grey', () => {
+  assert.equal(findDoors(...screen(pictures.darkOpen, 1080)).open, true);
+  assert.equal(findDoors(...screen(pictures.darkClosed, 1080)).open, false);
+  assert.equal(findDoors(...screen(pictures.darkOthers, 1080)), null);
+});
+
 test('other buttons, purple or not, are not the doors', () => {
   assert.equal(findDoors(...screen(pictures.others, 1125)), null);
 });
@@ -33,6 +39,7 @@ test('the notices count while the button is not visible', () => {
   assert.equal(t.notice(false), null, 'nothing seen yet');
   assert.deepEqual([true, false, false, false].map((v) => t.notice(v)), [true, true, true, false]);
   assert.equal(t.icon(true), true);
+  assert.deepEqual([false, false, false].map((v) => t.notice(v)), [true, true, null], 'the icon is hidden, which does not mean closed');
 });
 
 test('a room shows the doors only while the driver’s computer reports them', () => {
