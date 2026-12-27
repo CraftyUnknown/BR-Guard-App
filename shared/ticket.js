@@ -5,12 +5,16 @@ import { MONTHS, addDays, isoDate, showDate } from './time.js';
 export const TARIFFS = { anytime: 'Anytime', offpeak: 'Off-Peak', superoffpeak: 'Super Off-Peak' };
 export const FOURTHCARDS = ['Network', 'Young Adult', 'Youth Saver'];
 
-const TYPES = Object.keys(TARIFFS).flatMap((tariff) =>
+// Advance tickets are for one day and have no times of their own, so the info panel does not list them.
+const KINDS = { ...TARIFFS, advance: 'Advance' };
+const FIRST = /[1Il|]\s?[s5]t\W*$/i;
+
+const TYPES = Object.keys(KINDS).flatMap((tariff) =>
   ['single', 'return', 'daysingle', 'dayreturn'].map((trip) => ({
     key: tariff + trip,
     tariff,
     trip: trip.endsWith('return') ? 'return' : 'single',
-    label: `${TARIFFS[tariff]} ${trip.startsWith('day') ? 'Day ' : ''}${trip.endsWith('return') ? 'Return' : 'Single'}`,
+    label: `${KINDS[tariff]} ${trip.startsWith('day') ? 'Day ' : ''}${trip.endsWith('return') ? 'Return' : 'Single'}`,
   })),
 );
 
@@ -32,15 +36,17 @@ function findDate(text) {
   };
 }
 
+/** "Advance Single 1st" gives { ..., first: true }. */
 function findType(text) {
-  const t = letters(text);
+  const first = FIRST.test(text);
+  const t = letters(first ? text.replace(FIRST, '') : text);
   if (t.length < 9 || t.length > 26) return null;
   let best = null;
   for (const type of TYPES) {
     const score = similarity(t, type.key);
     if (score >= 0.86 && (!best || score > best.score)) best = { type, score };
   }
-  return best?.type ?? null;
+  return best && { ...best.type, first, label: `${best.type.label}${first ? ' 1st' : ''}` };
 }
 
 const inOrder = (code, name) => {
@@ -103,6 +109,8 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
     const type = findType(s.text.replace(/^ticket type/i, ''));
     if (type) set('type', type.label, s);
     if (type && fields.tariff === undefined) Object.assign(fields, { tariff: type.tariff, trip: type.trip });
+    // Its own box, so that just this part can be pointed at.
+    if (type?.first) set('class', 'First', { ...s, ...words.find((w) => /^\W*[1Il|][s5]t\W*$/i.test(w.text) && w.x0 >= s.x0 - 1 && w.x1 <= s.x1 + 1 && w.y0 >= s.y0 - 1 && w.y1 <= s.y1 + 1), conf: s.conf });
   }
 
   // From / To on paper tickets and scanned smartcards
@@ -179,6 +187,12 @@ export function parseTicket(words, stops = [], colourOf = () => null) {
       set('discount', between ? titleCase(between.text) : null, between);
     }
   }
+  const classLabel = fields.kind === 'smartcard' && segs.find((s) => /^class\b/i.test(s.text));
+  if (classLabel) {
+    const value = /^class\W*$/i.test(classLabel.text) ? rightOf(classLabel) : classLabel;
+    const name = ['Standard', 'First'].find((c) => similarity(value?.text.replace(/^class\W*/i, ''), c) > 0.75);
+    if (name) set('class', name, value);
+  }
   const cardLabel = segs.find((s) => /^\W*fourthcard\b/i.test(s.text) && letters(s.text).length < 24);
   if (cardLabel && (fields.kind === 'smartcard' || fields.kind === 'eticket')) {
     const inline = cardLabel.text.replace(/^\W*fourthcard\W*/i, '');
@@ -214,7 +228,8 @@ function titleCase(text) {
  * `wrong` lists the field keys at fault, in the order found.
  * status: 'valid' | 'invalid' | 'check' (a person must look) | 'reading' (not enough read yet)
  * needsCard names the fourthcard that is still to be shown, when all else about the ticket was read.
- * fields.noCard: the guard says that the passenger has none.
+ * needsClass: all else is fine, and only the guard can tell whether the passenger sits in first class.
+ * fields.noCard: the guard says that the passenger has none. fields.inFirst: true or false, likewise.
  */
 export function validateTicket(fields, { stops: all = [], next: at = 0, skipped = false, today, returnsUntil, tariffs = {} }) {
   const { stops, next } = callsOnly(all, at);
@@ -234,6 +249,7 @@ export function validateTicket(fields, { stops: all = [], next: at = 0, skipped 
 
   // First, because this is the line of the ticket to reject it by.
   if (fields.noCard && fields.discount) problem('discount', `No Fourthcard (ticket needs ${fields.discount})`);
+  if (fields.class === 'First' && fields.inFirst === false) problem('class', 'First class ticket, but not sitting in first class');
 
   if (!fields.tariff) missing.push('ticket type');
   else if (tariffs[fields.tariff] === false) problem('type', `${TARIFFS[fields.tariff]} tickets are not valid at this time`);
@@ -289,7 +305,9 @@ export function validateTicket(fields, { stops: all = [], next: at = 0, skipped 
     if (fields.smartcardSeen && !fields.kind) return { status: 'check', reasons: ['Tap the smartcard in the game to scan it'] };
     return { status: 'reading', reasons: [`Still reading: ${missing.join(', ')}`] };
   }
-  if (checks.length) return { status: 'check', reasons: checks, ...(fields.discount && !card && !fields.noCard && { needsCard: fields.discount }) };
+  if (fields.discount && !card) return { status: 'check', reasons: checks, needsCard: fields.discount };
+  if (fields.class === 'First' && fields.inFirst === undefined) return { status: 'check', reasons: ['First class ticket. Is the passenger sitting in first class?', ...checks], needsClass: true };
+  if (checks.length) return { status: 'check', reasons: checks };
   return { status: 'valid', reasons: [] };
 }
 

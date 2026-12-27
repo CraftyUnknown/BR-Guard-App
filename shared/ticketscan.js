@@ -6,7 +6,8 @@ const differ = (keys, a, b) => keys.some((k) => a[k] && b[k] && a[k] !== b[k]);
 
 /**
  * Checks tickets in the guard's order: first the ticket, then the fourthcard if the ticket lists
- * one. The ticket is remembered while the camera moves on to the card. judge(fields) is validateTicket.
+ * one, then whether the passenger sits in first class if the ticket is for it. The ticket is
+ * remembered while the camera moves on to the card. judge(fields) is validateTicket.
  */
 export class TicketScan {
   constructor(judge) {
@@ -18,7 +19,8 @@ export class TicketScan {
     this.tracker = new TicketTracker();
     this.cards = new TicketTracker();
     this.ticket = null; // the ticket whose fourthcard is wanted
-    this.settled = null; // the answer, once there is one for ticket and card
+    this.asking = null; // all is fine so far, and the guard is asked about first class
+    this.settled = null; // the answer, once there is one
     this.last = '';
     this.others = 0;
     this.empty = 0;
@@ -26,7 +28,11 @@ export class TicketScan {
 
   /** True while the ticket has been read and its fourthcard is still to come. */
   get wantsCard() {
-    return !!this.ticket && !this.settled;
+    return !!this.ticket && !this.settled && !this.asking;
+  }
+
+  get wantsClass() {
+    return !!this.asking && !this.settled;
   }
 
   /**
@@ -37,17 +43,16 @@ export class TicketScan {
     if (!this.ticket) {
       const all = this.tracker.add(fields, sure);
       const answer = this.answer(all, sure);
-      if (!answer.result.needsCard) return answer;
-      const known = answer.firm;
-      if (known) {
+      if (answer.firm && (answer.result.needsCard || answer.result.needsClass)) {
         this.ticket = all;
         this.last = '';
+        if (answer.result.needsClass) this.asking = answer;
       }
-      return { ...answer, firm: known };
+      return answer;
     }
 
     // Once answered, another card (or one after "No Fourthcard") is a new passenger's as well.
-    const old = this.settled?.fields;
+    const old = (this.settled ?? this.asking)?.fields;
     const next = differ(TICKET, fields, this.ticket) || (old && (differ(CARD, fields, old) || (old.noCard && !!fields.card)));
     if (next) {
       // Another ticket, not a misread: it was sure, or two pictures say so.
@@ -66,10 +71,13 @@ export class TicketScan {
       return this.add(fields, sure);
     }
 
+    if (this.asking) return this.asking;
+
     const { card, cardUntil } = fields;
     if (card || cardUntil) this.cards.add({ ...(card && { card }), ...(cardUntil && { cardUntil }) }, sure);
     const answer = this.now(sure);
     if (answer.firm && ['valid', 'invalid'].includes(answer.result.status)) this.settled = answer;
+    if (answer.firm && answer.result.needsClass) this.asking = answer;
     return answer;
   }
 
@@ -81,15 +89,28 @@ export class TicketScan {
     return this.settled;
   }
 
+  /** Whether the passenger sits in first class. */
+  inFirst(yes) {
+    if (!this.wantsClass) return null;
+    const fields = { ...this.asking.fields, inFirst: yes };
+    this.settled = { fields, result: this.judge(fields), firm: true };
+    return this.settled;
+  }
+
   /** The answer again, after something it depends on has changed. */
   again() {
     if (this.settled) this.settled = { ...this.settled, result: this.judge(this.settled.fields) };
+    else if (this.asking) {
+      const result = this.judge(this.asking.fields);
+      if (result.needsClass) this.asking = { ...this.asking, result };
+      else this.settled = { ...this.asking, result };
+    }
     if (this.ticket) return this.now();
     return { fields: this.tracker.fields, result: this.judge(this.tracker.fields), firm: true };
   }
 
   now(sure = false) {
-    if (this.settled) return this.settled;
+    if (this.settled || this.asking) return this.settled ?? this.asking;
     const seen = this.cards.fields;
     return this.answer(seen.card ? { ...this.ticket, ...seen } : this.ticket, sure);
   }
@@ -98,7 +119,7 @@ export class TicketScan {
   answer(fields, sure) {
     const result = this.judge(fields);
     const signature = JSON.stringify(result);
-    const plain = result.status === 'reading' || (result.status === 'check' && (!result.needsCard || !!this.ticket));
+    const plain = result.status === 'reading' || (result.status === 'check' && !result.needsClass && (!result.needsCard || !!this.ticket));
     const firm = plain || sure || signature === this.last;
     this.last = signature;
     return { fields, result, firm };

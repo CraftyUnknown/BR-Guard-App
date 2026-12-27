@@ -287,7 +287,7 @@ export function createServer({ dataFile = null, store = memoryStore(), available
       }
       broadcast(room);
     } else if (role === 'guard' && action?.type === 'scan') {
-      if (computer && ['valid', 'invalid'].includes(action.status)) send(computer, { t: 'scan', status: action.status, card: cleanCard(action.card) });
+      if (computer && ['valid', 'invalid'].includes(action.status)) send(computer, { t: 'scan', status: action.status, card: cleanCard(action.card), first: typeof action.first === 'boolean' ? action.first : null });
     } else if (!mine && action?.type === 'auto') {
       room.computerAuto[role] = action.on === true;
       broadcast(room);

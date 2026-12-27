@@ -151,6 +151,7 @@ With the guard's PC linked, pressing **Z** or **Y** sends the driver "Depart" fo
 
 1. **Scan the ticket.** If something on it is wrong, it is declined at once.
 2. **Scan the fourthcard**, if the ticket lists one. The app remembers the ticket meanwhile. If the passenger has none, tap **No Fourthcard**: the ticket is declined, and with *Reject invalid tickets* switched on the computer clicks the fourthcard on the ticket as the reason.
+3. **First class:** for a first class ticket ("1st") a popup asks whether the passenger is sitting in first class. **No** declines the ticket and marks the class on it.
 
 If the ticket and the fourthcard are in view together, both are checked in one go.
 
@@ -164,7 +165,7 @@ If the ticket and the fourthcard are in view together, both are checked in one g
 
 Allowed ticket types and today's date come from the info panel at the bottom right of the game when the camera sees it. You can also tap the ticket types at the top of the scanner.
 
-It cannot tell whether the photo on a fourthcard matches the passenger, or whether they sit in the right class. The rules were worked out from screenshots, not from official documentation.
+It cannot tell whether the photo on a fourthcard matches the passenger. The rules were worked out from screenshots, not from official documentation.
 
 ## Automatic clicking
 

@@ -1,6 +1,6 @@
 import '@fontsource-variable/overpass';
 import QRCode from 'qrcode';
-import { chooseClick, withCard } from '../../shared/auto.js';
+import { chooseClick, withPhone } from '../../shared/auto.js';
 import { doorNotice, DoorTracker, findDoors } from '../../shared/doors.js';
 import { CabTracker, parseCab, addTimes } from '../../shared/cab.js';
 import { findAcceptButton, sameSpots } from '../../shared/ocr-image.js';
@@ -66,8 +66,8 @@ const connection = new Connection({
   other(msg) {
     if (msg.t === 'pair') drawPairing(msg.code);
     if (msg.t === 'desktop-result') note(msg.text);
-    // Only the guard can tell that there is no fourthcard, so that always counts.
-    if (msg.t === 'scan' && (config.trigger === 'phone' || msg.card === 'none')) check(msg);
+    // Only the guard can tell that there is no fourthcard or who sits in first class, so that always counts.
+    if (msg.t === 'scan' && (config.trigger === 'phone' || msg.card === 'none' || typeof msg.first === 'boolean')) check(msg);
   },
 });
 
@@ -169,7 +169,8 @@ function draw() {
 
   const guardParts = () => [
     h(`section.result.${verdict.status}`, { role: 'status' }, h('strong', {}, { valid: 'Valid', invalid: 'Invalid', check: 'Check', reading: 'Waiting' }[verdict.status]), h('p', {}, verdict.reasons.join('. ')),
-      verdict.needsCard ? h('button', { onclick: () => check({ status: 'invalid', card: 'none' }, true) }, 'No Fourthcard') : null),
+      verdict.needsCard ? h('button', { onclick: () => check({ status: 'invalid', card: 'none' }, true) }, 'No Fourthcard') : null,
+      verdict.needsClass ? h('div.actions', {}, h('button', { onclick: () => check({ status: 'valid', first: true }, true) }, 'In first class'), h('button', { onclick: () => check({ status: 'invalid', first: false }, true) }, 'Not in first class')) : null),
     h('section', {}, h('h2', {}, 'Signal to driver'),
       option('signal', 'Send “Depart” when I press Z or Y', 'Only while Roblox is in front, and not while you type in its chat. No other keys are recorded.')),
     overlayPart(),
@@ -251,7 +252,7 @@ async function snap() {
   return accept && { ...shot, accept };
 }
 
-async function look(card) {
+async function look(phone) {
   const shot = await snap();
   if (!shot) return null;
   const withPanel = Date.now() - panel.seenAt > 15_000;
@@ -260,7 +261,7 @@ async function look(card) {
   if (read.panel.today) panel.today = read.panel.today;
   if (read.panel.returnsUntil) panel.returnsUntil = read.panel.returnsUntil;
   Object.assign(panel.tariffs, read.panel.tariffs);
-  read.fields = withCard(read.fields, card);
+  read.fields = withPhone(read.fields, phone ?? {});
   const result = validateTicket(read.fields, { stops: room.stops, next: room.next, skipped: room.skipped, today: panel.today ?? ukToday(), returnsUntil: panel.returnsUntil, tariffs: panel.tariffs });
   return { shot, read, result, id: JSON.stringify([read.fields, result.status]) };
 }
@@ -281,7 +282,7 @@ async function check(phone = null, manual = false, tries = 20) {
   busy = true;
   const wanted = { ...config };
   try {
-    const first = await look(phone?.card);
+    const first = await look(phone);
     if (!first) {
       if (manual || phoneStatus) {
         verdict = { status: 'reading', reasons: ['No open ticket found on this screen'] };
