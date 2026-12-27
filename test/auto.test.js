@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chooseClick, cleanTicket, sameTicket, cleanAsk, noTicket } from '../shared/auto.js';
+import { chooseClick, cleanTicket, isOutdated, sameTicket, waitFor, cleanAsk, noTicket } from '../shared/auto.js';
 import { locateCards } from '../shared/locate.js';
-import { findAcceptButton, findKickButton, findRejectButton, sameSpots } from '../shared/ocr-image.js';
+import { findAcceptButton, findKickButton, findRejectButton, inkWidth, sameSpots } from '../shared/ocr-image.js';
 import { validateTicket } from '../shared/ticket.js';
 
 const all = { accept: true, reject: true, smartcard: true };
@@ -110,7 +110,7 @@ test('a fourthcard seen by the phone counts only for the same ticket', () => {
   assert.deepEqual(ticket, { type: 'Off-Peak Single', from: 'Leaton', to: 'Rowton', date: '2026-12-27' });
   const card = { name: 'Network', until: '2027-03-13' };
   const other = { ...ticket, to: 'Hawley' };
-  assert.deepEqual([sameTicket({ card, ticket }, ticket), sameTicket({ card, ticket }, other), sameTicket({ card: 'none', ticket }, other), sameTicket({ card: 'none', ticket }, { ...other, from: 'Bawtry' }), sameTicket({ card }, other), sameTicket(null, other)], [true, false, true, false, true, true]);
+  assert.deepEqual([sameTicket({ card, ticket }, ticket), sameTicket({ card, ticket }, other), sameTicket({ card: 'none', ticket }, other), sameTicket({ card: 'none', ticket }, { from: 'Leaton' }), sameTicket({ card }, other), sameTicket(null, other)], [true, false, false, true, true, true]);
   assert.equal(cleanTicket('x'), null);
 });
 
@@ -146,4 +146,43 @@ test('a question to the guard is passed on without anything else in it', () => {
   assert.equal(cleanAsk({ why: 'x' }), null);
   assert.deepEqual(cleanAsk({ id: 3, why: 'Is it Norton?', type: 'Off-Peak Return', from: 'Leaton', to: 5, accept: 1, reasons: ['to', 'type', '__proto__', 'x'], likely: 'x', more: 1 }),
     { id: 3, why: 'Is it Norton?', type: 'Off-Peak Return', from: 'Leaton', to: null, accept: false, reasons: ['type', 'to'], likely: null });
+});
+
+test('the computer waits while the phone still asks for the fourthcard', () => {
+  const ticket = { type: 'Off-Peak Single', from: 'Leaton', to: 'Rowton', date: '2026-12-27' };
+  const seen = { fields: { ...ticket, discount: null }, result: { status: 'valid' }, since: 50_000, closed: 40_000, answered: false };
+  const asking = { at: 59_000, age: 5000, wants: 'card', ticket };
+  const wait = (waiting, more = {}) => waitFor(waiting, { ...seen, ...more }, 60_000);
+  assert.equal(wait(asking), 'card', 'even if no fourthcard line was read here');
+  assert.equal(wait({ ...asking, wants: 'class' }), 'class');
+  assert.equal(wait(asking, { answered: true }), null);
+  assert.equal(wait(null), null, 'no phone');
+  assert.equal(wait({ ...asking, at: 55_000 }), null, 'the scanner was closed');
+  assert.equal(wait({ ...asking, ticket: { ...ticket, to: 'Hawley' } }), null, 'about another ticket');
+  assert.equal(wait({ ...asking, age: 30_000 }), null, 'about one that has been closed since');
+  // The scanner is open, but has not got there yet
+  const open = { at: 59_500, wants: null, ticket: null };
+  assert.equal(wait(open), null, 'nothing to ask for');
+  assert.equal(wait(open, { fields: { ...ticket, discount: 'Network' }, since: 58_000 }), 'phone');
+  assert.equal(wait(open, { fields: { ...ticket, discount: 'Network' } }), null, 'not for ever');
+});
+
+test('word from the phone about the last passenger is not used for the next one', () => {
+  assert.equal(isOutdated({ at: 10_000, age: 4000 }, 8000), true);
+  assert.equal(isOutdated({ at: 10_000, age: 1500 }, 8000), false);
+  assert.equal(isOutdated({ at: 10_000, age: null }, 8000), false, 'an older app does not say');
+  assert.equal(isOutdated(null, 8000), false);
+});
+
+test('writing is told from an empty line and a dash', () => {
+  const [w, h] = [200, 40];
+  const px = new Uint8ClampedArray(w * h * 4).fill(235);
+  const line = { x0: 10, y0: 5, x1: 190, y1: 35 };
+  const fill = (x0, x1) => { for (let y = 15; y < 22; y++) for (let x = x0; x < x1; x++) px.set([90, 90, 90, 255], (y * w + x) * 4); };
+  assert.equal(inkWidth(px, w, line), 0);
+  fill(20, 30);
+  assert.equal(inkWidth(px, w, line), 10);
+  for (let x = 40; x < 100; x += 8) fill(x, x + 3);
+  assert.equal(inkWidth(px, w, line), 79);
+  assert.equal(inkWidth(px.map((v, i) => (i % 4 === 3 ? 255 : 255 - v)), w, line, true), 0, 'letters have to be white');
 });

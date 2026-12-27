@@ -1,6 +1,6 @@
 import { mergePasses } from './ocr-image.js';
-import { findDate, parseTicket } from './ticket.js';
-import { similarity, toSegments } from './text.js';
+import { findDate, FOURTHCARDS, parseTicket } from './ticket.js';
+import { bestMatch, letters, similarity, toSegments } from './text.js';
 import { addDays } from './time.js';
 
 const BOTH = ['grey', 'min'];
@@ -124,6 +124,26 @@ async function confirmDates({ fields, boxes }, frame, today) {
   }
 }
 
+/**
+ * "No fourthcard needed" is only true if nothing is written there. If something is, it is read from
+ * close by, and left open if that fails, because such a ticket must not pass for one without.
+ */
+async function confirmBlank(result, frame) {
+  const { fields, boxes, blank } = result;
+  if (fields.discount !== null || !blank || !frame.inkWidth) return;
+  const light = fields.kind === 'smartcard';
+  if (frame.inkWidth(blank, light) < blank.h * 2.5) return; // empty, or a dash
+  const rect = clamp(blank, frame);
+  const size = Math.max(300, Math.round(((rect.x1 - rect.x0) * 32) / blank.h));
+  const looks = await Promise.all((light ? [['white', size]] : [['grey', size], ['min', size * 1.3]]).map(([pass, target]) => frame.ocr(rect, Math.round(target), pass)));
+  const texts = looks.map((words) => [...words].sort((a, b) => a.x0 - b.x0).map((w) => w.text).join(' ')).filter((t) => letters(t).length > 3);
+  const name = texts.map((t) => bestMatch(t, FOURTHCARDS, 0.6)).find(Boolean);
+  if (name) {
+    fields.discount = name;
+    boxes.push({ key: 'discount', x0: rect.x0, y0: rect.y0, x1: rect.x1, y1: rect.y1, conf: 80 });
+  } else if (!light || texts.length) delete fields.discount;
+}
+
 const DETAILS = ['type', 'from', 'to', 'date', 'class', 'discount'];
 const complete = ({ fields }) => fields.kind === 'smartcard' && DETAILS.every((k) => fields[k] !== undefined);
 
@@ -224,6 +244,7 @@ export async function readFrame(frame, stops, { withPanel = true, search = true,
   const look = async (rect, target, passes = frame.passes ?? BOTH) => mergePasses(await Promise.all(passes.map((p) => frame.ocr(rect, target, p))));
   const finish = async (result, area = null) => {
     await fillGaps(result, result.fields.kind === 'smartcard' ? (rect, target) => look(rect, target, ['white']) : (rect, target) => look(rect, target, BOTH), stops, frame);
+    await confirmBlank(result, frame);
     if (today) await confirmDates(result, frame, today);
     return { ...result, region: area, sure: result.boxes.length > 0 && result.boxes.every((b) => b.conf >= 80) };
   };

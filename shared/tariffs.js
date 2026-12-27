@@ -31,6 +31,25 @@ export function noteTariffs(seen, read = {}, now = Date.now()) {
   for (const [type, ok] of Object.entries(read)) seen[type] = { ok, at: now };
 }
 
+/**
+ * The same from the game's info panel. A colour that says otherwise than the clock may be misread, so
+ * the panel has to say it twice in a row. Returns true if it should be read again soon.
+ */
+export function readTariffs(seen, read = {}, doubts = {}, clockOffset = 0, now = Date.now()) {
+  const expected = tariffsAt(now, clockOffset);
+  let again = false;
+  for (const [type, ok] of Object.entries(read)) {
+    if (ok === expected[type] || doubts[type] === ok) {
+      noteTariffs(seen, { [type]: ok }, now);
+      delete doubts[type];
+    } else {
+      doubts[type] = ok;
+      again = true;
+    }
+  }
+  return again;
+}
+
 /** "before 06:00 and from 09:30" */
 export const HOURS_TEXT = {
   offpeak: `before ${formatTime(360)} and from ${formatTime(570)} on weekdays`,

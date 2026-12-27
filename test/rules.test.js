@@ -11,7 +11,7 @@ const check = (change, more = {}) => validateTicket({ ...good, ...change }, { ..
 
 test('good ticket', () => assert.equal(check({}).status, 'valid'));
 for (const [name, change, more, reason] of [
-  ['station not on this train', { to: 'Elsewhere' }, {}, /not on this train/],
+  ['station not on this train', { to: 'Fleetwood' }, {}, /not on this train/],
   ['destination already passed', { to: 'B Town' }, {}, /already been passed/],
   ['boarding ahead of the train', { from: 'D Town', to: 'D Town' }, {}, /still ahead/],
   ['wrong direction', { from: 'C Town', to: 'C Town' }, {}, /Wrong direction/],

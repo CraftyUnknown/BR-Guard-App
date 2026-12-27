@@ -158,6 +158,8 @@ Walking through first class, tap **First class** at the top of the scanner. Whil
 
 With *Reject invalid tickets* switched on, the computer clicks the wrong item and then **Reject Ticket** at the bottom. If the game says that a passenger does not have a ticket, it clicks **Kick Passenger off Train**.
 
+While the guard's phone is still asking for a fourthcard or about first class, the computer waits. With the scanner open, it gives the phone up to 8 seconds to check a ticket that needs a fourthcard.
+
 **Left for you:** if the computer is not certain about a ticket, or phone and screen disagree, a popup on the guard's phone asks. Accept the ticket, or tap what to decline it for, and the computer clicks that item and the button. Only what is switched on under *Click for me* is offered.
 
 Ticket types follow the clock, unless the game's info panel shows otherwise: *Off-Peak* before 06:00 and from 09:30, *Super Off-Peak* 10:00 to 15:30 and 19:30 to 04:30, both all day at weekends, *Anytime* always, and *Advance* at any time but only on its date.

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFrame } from '../shared/scan.js';
 import { mergePasses } from '../shared/ocr-image.js';
 import { chooseClick, cleanCard, withPhone } from '../shared/auto.js';
-import { noteTariffs, tariffsAt, tariffsNow } from '../shared/tariffs.js';
-import { findDate, parseTicket, TicketTracker, validateTicket } from '../shared/ticket.js';
+import { noteTariffs, readTariffs, tariffsAt, tariffsNow } from '../shared/tariffs.js';
+import { findDate, parseTicket, stationNamed, TicketTracker, validateTicket } from '../shared/ticket.js';
 import { betterShot, shotsFor, TicketScan } from '../shared/ticketscan.js';
 
 const stops = ['A Town', 'B Town', 'C Town', 'D Town'].map((name) => ({ name }));
@@ -48,7 +49,7 @@ test('“No Fourthcard” declines the ticket, for that reason first', () => {
   assert.match(result.reasons[0], /^No Fourthcard/);
   assert.equal(scan.wantsCard, false);
   assert.equal(scan.add(ticket, true).result.status, 'invalid', 'stays declined while in view');
-  assert.deepEqual(judge({ ...fields, to: 'Elsewhere' }).wrong, ['discount', 'to']);
+  assert.deepEqual(judge({ ...fields, to: 'Fleetwood' }).wrong, ['discount', 'to']);
 });
 
 test('a wrong ticket is declined without asking for the card', () => {
@@ -340,4 +341,43 @@ test('the history keeps the picture that shows most of the ticket', () => {
   const both = shot({ ...known, ...card.fields }, 'from', 'card', 'cardUntil');
   assert.deepEqual(shotsFor({ ticket: both, card }, both.fields), [both]);
   assert.deepEqual(shotsFor({ ticket: null, card: null }, {}), []);
+});
+
+test('a station whose name was read badly does not make the ticket invalid', () => {
+  const names = ['Belmond Green', 'Leaton', 'Avonhill Silverton'];
+  assert.equal(stationNamed('Silverton', names), 'Avonhill Silverton');
+  assert.equal(stationNamed('Iverton', names, 'AVH'), 'Avonhill Silverton');
+  assert.equal(stationNamed('Avonhill', names), null, 'there are two');
+  assert.equal(stationNamed('Longbow', ['Longbow Beach']), 'Longbow', 'a station of its own');
+  assert.equal(stationNamed('Norrington', ['Norton Green', 'Norringtan']), 'Norrington');
+  assert.equal(stationNamed('Xyzzy', names), null);
+  const judged = (to) => validateTicket({ ...plain, from: 'Belmond Green', to }, { stops: names.map((name) => ({ name })), next: 1, today: '2026-12-26' });
+  assert.equal(judged('Qwertz').status, 'check', 'no such station');
+  assert.equal(judged('Fleetwood').status, 'invalid');
+});
+
+test('a station the clock has passed by itself is not held against a ticket', () => {
+  const names = ['A Town', 'B Town', 'C Town', 'D Town', 'E Town'].map((name) => ({ name }));
+  const to = (name, more) => validateTicket({ ...plain, from: 'A Town', to: name }, { stops: names, next: 4, today: '2026-12-26', ...more }).status;
+  assert.deepEqual([to('C Town', {}), to('C Town', { skipped: true, skippedFrom: 2 }), to('B Town', { skipped: true, skippedFrom: 2 })], ['invalid', 'check', 'invalid']);
+});
+
+test('the info panel has to say twice what the clock does not', () => {
+  const [seen, doubts, now] = [{}, {}, Date.parse('2026-12-26T12:00:00Z')];
+  assert.equal(readTariffs(seen, { offpeak: false, anytime: true }, doubts, 0, now), true);
+  assert.equal(tariffsNow(seen, 0, now).offpeak, true);
+  assert.equal(readTariffs(seen, { offpeak: true }, doubts, 0, now), false, 'misread');
+  readTariffs(seen, { offpeak: false }, doubts, 0, now);
+  assert.equal(tariffsNow(seen, 0, now).offpeak, true);
+  assert.equal(readTariffs(seen, { offpeak: false }, doubts, 0, now), false);
+  assert.equal(tariffsNow(seen, 0, now).offpeak, false);
+});
+
+test('a fourthcard line that was not legible does not count as none', async () => {
+  const w = (text, x0, y0, x1) => ({ text, x0, y0, x1, y1: y0 + 10, conf: 95 });
+  const words = [w('BGN - AVH', 200, 10, 260), w('TICKET TYPE', 10, 40, 70), w('Advance Single', 10, 52, 90), w('FOURTHCARD', 10, 80, 70)];
+  const read = (width, close) => readFrame({ width: 300, height: 200, passes: ['grey'], accept: null, colourOf: () => null, cards: () => [{ x0: 0, y0: 0, x1: 300, y1: 200, bright: true }], inkWidth: () => width, ocr: async (r) => (r.y0 > 80 ? close : words) }, [], { withPanel: false }).then((r) => r.fields.discount);
+  assert.equal(await read(8, []), null, 'a dash');
+  assert.equal(await read(60, [w('Netwark', 10, 92, 60)]), 'Network');
+  assert.equal(await read(60, []), undefined);
 });
